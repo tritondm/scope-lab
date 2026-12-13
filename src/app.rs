@@ -128,6 +128,8 @@ impl ScopeApp {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui) {
+        // Shorter sliders so each row fits in a narrow window.
+        ui.spacing_mut().slider_width = 70.0;
         let mut chosen: Option<Source> = None;
         ui.horizontal_wrapped(|ui| {
             ui.label("Source:");
@@ -175,7 +177,8 @@ impl ScopeApp {
             ui.add(egui::Slider::new(&mut self.scope_gain, 0.25..=16.0).logarithmic(true));
             ui.checkbox(&mut self.trigger_on, "Trigger");
             ui.add(egui::Slider::new(&mut self.trigger_level, -1.0..=1.0).text("Level"));
-            ui.separator();
+        });
+        ui.horizontal_wrapped(|ui| {
             ui.label("Spectrum: FFT");
             let mut size = self.spectrum.size();
             egui::ComboBox::from_id_salt("fft")
