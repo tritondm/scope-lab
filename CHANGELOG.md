@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0
+
+- Oscilloscope with rising-edge trigger (hysteresis), adjustable time window and gain.
+- Spectrum analyser: Hann window, FFT 1024 to 16384, logarithmic 20 Hz to 20 kHz axis in dBFS,
+  adjustable range and fall rate, peak readout refined by parabolic interpolation, hover crosshair.
+- Selectable source: real inputs, output monitors (what the computer plays), or a demo signal.
+- Transparent window with an opacity slider; borderless by default; optional title bar and always-on-top.
+- Follows the active Omarchy theme live; dark fallback palette elsewhere.
+- Command line: `--demo`, `--alpha`, `--list`, `--probe`.
+- `install.sh` installs the binary, icon and desktop entry into `~/.local`.

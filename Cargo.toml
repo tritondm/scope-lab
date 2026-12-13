@@ -2,6 +2,12 @@
 name = "scope-lab"
 version = "0.1.0"
 edition = "2024"
+description = "Transparent oscilloscope and spectrum analyser for audio inputs, built with egui"
+license = "MIT"
+repository = "https://github.com/tritondm/scope-lab"
+readme = "README.md"
+keywords = ["audio", "oscilloscope", "spectrum-analyzer", "fft", "egui"]
+categories = ["multimedia::audio", "visualization"]
 
 [dependencies]
 cpal = { version = "0.18.2", features = ["pipewire"] }

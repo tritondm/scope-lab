@@ -1,0 +1,43 @@
+# Architecture
+
+scope-lab has one window and four small modules. Audio flows one way:
+
+```
+ input device ──(cpal callback)──► Ring buffer ──► app (every frame) ──► scope / spectrum
+ demo signal ───────────────────►     ▲
+                                      └── mono samples, newest at the end
+```
+
+## Modules
+
+| File | Responsibility |
+|---|---|
+| `src/audio.rs` | Lists devices (`list_inputs`), opens one (`open_input`), converts any sample format to `f32`, mixes all channels to mono and pushes into the `Ring`. Also holds the `Demo` signal. |
+| `src/dsp.rs` | `Spectrum` (Hann window, real FFT, dBFS magnitude, per-bin smoothing, parabolic peak) and `trigger_start` for the scope. No I/O, fully unit-tested. |
+| `src/theme.rs` | `Palette` parsed from Omarchy's `colors.toml`, and `Watch`, a `notify` watcher on `~/.local/state/omarchy/current` that flags theme switches. |
+| `src/app.rs` | The egui application: controls, drawing of scope and spectrum, window behaviour. |
+| `src/main.rs` | Command line (`--demo`, `--alpha`, `--list`, `--probe`) and window setup. |
+
+## Decisions worth knowing
+
+- **PipeWire host.** `cpal` is built with its `pipewire` feature so every device is listed on its own. The
+  ALSA host would show only a generic "pipewire" entry. Output sinks are listed too; opening one captures its
+  monitor, which is how "what the computer plays" works.
+- **Ring buffer with a mutex.** The audio callback pushes samples under a short lock and the UI copies the latest
+  window out of it. This is simple and good enough at UI frame rates; a lock-free ring would only matter for
+  much higher rates.
+- **dBFS scaling.** Magnitudes are `|X[k]| * 2 / sum(window)`, so a full-scale sine reads 0 dB regardless of FFT size.
+- **Smoothing.** Bars rise instantly and fall by at most `fall_db` per frame.
+- **Scope trigger.** A rising edge through the level, armed only after the signal has been below
+  `level - hysteresis`, so noise cannot cause jitter. With no edge the scope starts at sample 0.
+- **Drawing area.** The controls row may grow wider than the window, so the plot area is clamped to the window
+  rectangle (`intersect(full)` in `ScopeApp::ui`).
+- **Theme.** The palette is re-read when the watcher fires, never polled. A theme switch replaces files and
+  symlinks inside `current/`, so the parent folder is watched, not the file.
+- **Transparency.** The viewport is created transparent, egui's clear colour is fully transparent, and the
+  background is a rectangle painted with the theme background and the slider's alpha.
+
+## Adding a source type
+
+Everything downstream only sees `Ring`. A new source (file playback, network, ...) needs to push mono `f32`
+samples into the `SharedRing` and set the ring's sample rate with `Ring::clear(sample_rate)`.

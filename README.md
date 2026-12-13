@@ -9,6 +9,14 @@ Pick the source: a real input (for example a USB mixer), the monitor of an outpu
 The window follows the active [Omarchy](https://omarchy.org) theme live (colours are read from
 `~/.local/state/omarchy/current/theme/colors.toml`). Without Omarchy it uses a dark fallback palette.
 
+## Requirements
+
+- Rust (edition 2024, so a recent stable toolchain) and `cargo`
+- PipeWire with its development files, ALSA development files, and `clang` (the `pipewire` crate generates bindings)
+  - Arch/Omarchy: `pipewire alsa-lib clang` (usually already installed)
+  - Debian/Ubuntu: `libpipewire-0.3-dev libasound2-dev libspa-0.2-dev clang pkg-config`
+- A Wayland or X11 session
+
 ## Install
 
 ```
@@ -48,12 +56,21 @@ The peak frequency is refined with a parabola between bins, so it is finer than 
 "Always on top" cannot be honoured by every Wayland compositor. On Hyprland, a window rule for the
 class `scope-lab` can keep the window floating and pinned; the rule syntax depends on your Hyprland version.
 
+## Troubleshooting
+
+- **No input listed:** start `scope-lab --list`. If it is empty, check that PipeWire runs (`wpctl status`).
+- **Silence on a real input:** the level meter in the scope stays flat. Check the input is not muted (`wpctl status`)
+  and raise the **Gain** slider.
+- **Nothing from a USB mixer:** the mixer must be set as an input device by the system; select it under **Source** ("Input: …").
+- **Window shows through to the desktop:** that is the point. Raise **Background** for an opaque window.
+
 ## Layout
 
 - `src/audio.rs`: device list, input stream (cpal, PipeWire host), ring buffer, demo signal
 - `src/dsp.rs`: FFT spectrum (Hann window, dBFS, smoothing) and scope trigger, with tests
 - `src/theme.rs`: Omarchy palette and a watcher that notices theme switches
 - `src/app.rs`: user interface and drawing
+- Design notes: [docs/architecture.md](docs/architecture.md); changes: [CHANGELOG.md](CHANGELOG.md)
 - Tests: `cargo test`
 
 ## Known limits
@@ -62,3 +79,7 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 - The audio callback briefly locks the ring buffer (mutex); that is enough for this use.
 - Switching sources can make cpal print "Device disconnected" in the terminal. It is harmless.
 - Slow voltages (LFOs, envelopes) do not show up on an audio input, because it blocks DC.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
