@@ -1,0 +1,449 @@
+//! Oberfläche: Oszilloskop und Spektrum-Analysator in einem transparenten Fenster.
+
+use crate::audio::{self, Capture, Demo, InputInfo, Ring, SharedRing, DEMO_RATE};
+use crate::dsp::{trigger_start, Spectrum};
+use eframe::egui::{
+    self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, ViewportCommand,
+};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const FFT_SIZES: [usize; 5] = [1024, 2048, 4096, 8192, 16384];
+const F_MIN: f32 = 20.0;
+
+#[derive(Clone, PartialEq)]
+enum Source {
+    Demo,
+    Input(String),
+}
+
+pub struct ScopeApp {
+    inputs: Vec<InputInfo>,
+    source: Source,
+    capture: Option<Capture>,
+    demo: Demo,
+    ring: SharedRing,
+    error: Option<String>,
+
+    spectrum: Spectrum,
+    scratch: Vec<f32>,
+
+    // Anzeige
+    show_controls: bool,
+    show_scope: bool,
+    show_spectrum: bool,
+    bg_alpha: u8,
+    always_on_top: bool,
+    decorations: bool,
+
+    // Oszi
+    scope_len: usize,
+    scope_gain: f32,
+    trigger_on: bool,
+    trigger_level: f32,
+    freeze: bool,
+
+    // Spektrum
+    db_range: f32,
+    fall_db: f32,
+    f_max: f32,
+}
+
+impl ScopeApp {
+    pub fn new(demo_only: bool) -> Self {
+        let inputs = audio::list_inputs();
+        let ring: SharedRing = Arc::new(Mutex::new(Ring::new(DEMO_RATE)));
+        let mut app = Self {
+            inputs,
+            source: Source::Demo,
+            capture: None,
+            demo: Demo::new(),
+            ring,
+            error: None,
+            spectrum: Spectrum::new(4096),
+            scratch: Vec::new(),
+            show_controls: true,
+            show_scope: true,
+            show_spectrum: true,
+            bg_alpha: 140,
+            always_on_top: false,
+            decorations: true,
+            scope_len: 1024,
+            scope_gain: 1.0,
+            trigger_on: true,
+            trigger_level: 0.0,
+            freeze: false,
+            db_range: 90.0,
+            fall_db: 1.2,
+            f_max: 20_000.0,
+        };
+        if !demo_only {
+            // Standardmäßig auf den ersten echten Eingang schalten, falls vorhanden.
+            if let Some(first) = app.inputs.first().cloned() {
+                app.select(Source::Input(first.id));
+            }
+        }
+        app
+    }
+
+    fn select(&mut self, src: Source) {
+        self.capture = None;
+        self.error = None;
+        match &src {
+            Source::Demo => {
+                self.ring.lock().unwrap().clear(DEMO_RATE);
+            }
+            Source::Input(id) => match audio::open_input(id, self.ring.clone()) {
+                Ok(c) => self.capture = Some(c),
+                Err(e) => {
+                    self.error = Some(e);
+                    self.ring.lock().unwrap().clear(DEMO_RATE);
+                }
+            },
+        }
+        self.source = src;
+    }
+
+    fn source_label(&self) -> String {
+        match &self.source {
+            Source::Demo => "Demo-Testsignal".to_string(),
+            Source::Input(id) => self
+                .inputs
+                .iter()
+                .find(|i| &i.id == id)
+                .map(|i| i.label.clone())
+                .unwrap_or_else(|| id.clone()),
+        }
+    }
+
+    fn sample_rate(&self) -> f32 {
+        self.ring.lock().unwrap().sample_rate as f32
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        let mut chosen: Option<Source> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Quelle:");
+            egui::ComboBox::from_id_salt("quelle")
+                .width(260.0)
+                .selected_text(self.source_label())
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(self.source == Source::Demo, "Demo-Testsignal").clicked() {
+                        chosen = Some(Source::Demo);
+                    }
+                    for inp in &self.inputs {
+                        let sel = self.source == Source::Input(inp.id.clone());
+                        if ui.selectable_label(sel, &inp.label).clicked() {
+                            chosen = Some(Source::Input(inp.id.clone()));
+                        }
+                    }
+                });
+            if ui.button("Neu laden").on_hover_text("Geräteliste neu einlesen").clicked() {
+                self.inputs = audio::list_inputs();
+            }
+            ui.separator();
+            ui.label("Hintergrund:");
+            ui.add(egui::Slider::new(&mut self.bg_alpha, 0..=255).show_value(false));
+            ui.separator();
+            ui.checkbox(&mut self.show_scope, "Oszi");
+            ui.checkbox(&mut self.show_spectrum, "Spektrum");
+            ui.checkbox(&mut self.freeze, "Einfrieren");
+            ui.separator();
+            let ctx = ui.ctx().clone();
+            if ui.checkbox(&mut self.decorations, "Rahmen").changed() {
+                ctx.send_viewport_cmd(ViewportCommand::Decorations(self.decorations));
+            }
+            if ui.checkbox(&mut self.always_on_top, "Immer oben").changed() {
+                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if self.always_on_top {
+                    egui::WindowLevel::AlwaysOnTop
+                } else {
+                    egui::WindowLevel::Normal
+                }));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Oszi: Länge");
+            ui.add(egui::Slider::new(&mut self.scope_len, 128..=4096).logarithmic(true));
+            ui.label("Verstärkung");
+            ui.add(egui::Slider::new(&mut self.scope_gain, 0.25..=16.0).logarithmic(true));
+            ui.checkbox(&mut self.trigger_on, "Trigger");
+            ui.add(egui::Slider::new(&mut self.trigger_level, -1.0..=1.0).text("Pegel"));
+            ui.separator();
+            ui.label("Spektrum: FFT");
+            let mut size = self.spectrum.size();
+            egui::ComboBox::from_id_salt("fft")
+                .selected_text(size.to_string())
+                .show_ui(ui, |ui| {
+                    for s in FFT_SIZES {
+                        ui.selectable_value(&mut size, s, s.to_string());
+                    }
+                });
+            if size != self.spectrum.size() {
+                self.spectrum = Spectrum::new(size);
+            }
+            ui.label("Bereich");
+            ui.add(egui::Slider::new(&mut self.db_range, 40.0..=120.0).suffix(" dB"));
+            ui.label("Abfall");
+            ui.add(egui::Slider::new(&mut self.fall_db, 0.0..=6.0).suffix(" dB"));
+        });
+        if let Some(err) = &self.error {
+            ui.colored_label(Color32::LIGHT_RED, err);
+        }
+        if let Some(c) = &self.capture {
+            ui.weak(format!("{} Hz · {} Kanäle · {}  (H blendet die Steuerung aus)", c.sample_rate, c.channels, c.format));
+        } else {
+            ui.weak("H blendet die Steuerung aus");
+        }
+        if let Some(s) = chosen {
+            self.select(s);
+        }
+    }
+
+    fn update_data(&mut self, dt: f32) {
+        if self.source == Source::Demo && !self.freeze {
+            // Das Demo-Signal läuft nur, wenn keine echte Quelle aktiv ist.
+            {
+                let mut r = self.ring.lock().unwrap();
+                if r.sample_rate != DEMO_RATE {
+                    r.clear(DEMO_RATE);
+                }
+            }
+            self.demo.advance(dt, &self.ring);
+        }
+        if self.freeze {
+            return;
+        }
+        let need = self.spectrum.size().max(self.scope_len * 3);
+        self.ring.lock().unwrap().latest(need, &mut self.scratch);
+        self.spectrum.process(&self.scratch, self.fall_db);
+    }
+
+    // ---------------------------------------------------------------- Zeichnen
+
+    fn draw_scope(&mut self, painter: &egui::Painter, rect: Rect) {
+        let line = Color32::from_rgb(255, 190, 70);
+        let grid = Color32::from_white_alpha(28);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, grid), egui::StrokeKind::Inside);
+        for i in 1..4 {
+            let y = rect.top() + rect.height() * i as f32 / 4.0;
+            painter.line_segment(
+                [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+                Stroke::new(1.0, grid),
+            );
+        }
+        for i in 1..8 {
+            let x = rect.left() + rect.width() * i as f32 / 8.0;
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(1.0, grid),
+            );
+        }
+        let sr = self.sample_rate();
+        let len = self.scope_len;
+        let samples = &self.scratch;
+        if samples.len() < len + 2 {
+            return;
+        }
+        // Platz hinter dem Triggerpunkt lassen: Suche in den vorderen zwei Dritteln.
+        let search = &samples[samples.len().saturating_sub(len * 3)..];
+        let start = if self.trigger_on {
+            trigger_start(search, len, self.trigger_level, 0.02)
+        } else {
+            search.len() - len
+        };
+        let view = &search[start..(start + len).min(search.len())];
+        let n = view.len().max(2);
+        let mid = rect.center().y;
+        let half = rect.height() / 2.0 * 0.92;
+        let pts: Vec<Pos2> = view
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let x = rect.left() + rect.width() * i as f32 / (n - 1) as f32;
+                let y = mid - (s * self.scope_gain).clamp(-1.0, 1.0) * half;
+                Pos2::new(x, y)
+            })
+            .collect();
+        painter.add(Shape::line(pts, Stroke::new(1.6, line)));
+
+        let ms = len as f32 / sr * 1000.0;
+        painter.text(
+            rect.left_top() + egui::vec2(6.0, 4.0),
+            Align2::LEFT_TOP,
+            format!("Oszi · {ms:.1} ms Fenster · Verstärkung ×{:.2}", self.scope_gain),
+            FontId::monospace(11.0),
+            Color32::from_white_alpha(150),
+        );
+    }
+
+    fn draw_spectrum(&self, painter: &egui::Painter, rect: Rect, hover: Option<Pos2>) {
+        let sr = self.sample_rate();
+        let f_max = self.f_max.min(sr / 2.0);
+        let grid = Color32::from_white_alpha(28);
+        let text = Color32::from_white_alpha(130);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, grid), egui::StrokeKind::Inside);
+
+        let x_of = |f: f32| rect.left() + rect.width() * (f / F_MIN).ln() / (f_max / F_MIN).ln();
+        let f_of = |x: f32| F_MIN * (f_max / F_MIN).powf((x - rect.left()) / rect.width());
+        let y_of = |db: f32| rect.bottom() - rect.height() * ((db + self.db_range) / self.db_range).clamp(0.0, 1.0);
+
+        // Frequenzraster
+        for f in [
+            30.0, 40.0, 50.0, 60.0, 80.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 800.0, 1000.0,
+            2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 8000.0, 10_000.0, 20_000.0,
+        ] {
+            if f > f_max {
+                continue;
+            }
+            let x = x_of(f);
+            let major = matches!(f as u32, 100 | 1000 | 10_000);
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(1.0, if major { Color32::from_white_alpha(50) } else { grid }),
+            );
+            if major {
+                let label = if f >= 1000.0 { format!("{} k", f / 1000.0) } else { format!("{f}") };
+                painter.text(
+                    Pos2::new(x + 3.0, rect.bottom() - 3.0),
+                    Align2::LEFT_BOTTOM,
+                    label,
+                    FontId::monospace(10.0),
+                    text,
+                );
+            }
+        }
+        // dB-Raster
+        let step = if self.db_range > 80.0 { 20.0 } else { 10.0 };
+        let mut db = 0.0;
+        while db > -self.db_range {
+            let y = y_of(db);
+            painter.line_segment(
+                [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+                Stroke::new(1.0, grid),
+            );
+            let (anchor, dy) = if db == 0.0 { (Align2::LEFT_TOP, 2.0) } else { (Align2::LEFT_BOTTOM, -2.0) };
+            painter.text(
+                Pos2::new(rect.left() + 4.0, y + dy),
+                anchor,
+                format!("{db:.0} dB"),
+                FontId::monospace(10.0),
+                text,
+            );
+            db -= step;
+        }
+
+        // Kurve: pro Pixelspalte der lauteste Bin im zugehörigen Frequenzband.
+        let bins = &self.spectrum.db;
+        let df = sr / self.spectrum.size() as f32;
+        let width = rect.width().floor().max(2.0) as usize;
+        let fill = Color32::from_rgba_unmultiplied(70, 220, 190, 70);
+        let top = Color32::from_rgb(90, 240, 205);
+        let mut top_pts = Vec::with_capacity(width);
+        for col in 0..width {
+            let x0 = rect.left() + col as f32;
+            let (f0, f1) = (f_of(x0), f_of(x0 + 1.0));
+            let (b0, b1) = (f0 / df, f1 / df);
+            let db = if b1 - b0 < 1.0 {
+                // Weniger als ein Bin pro Spalte: linear interpolieren
+                let c = (b0 + b1) / 2.0;
+                let i = (c.floor() as usize).min(bins.len() - 2);
+                let t = c - i as f32;
+                bins[i] * (1.0 - t) + bins[i + 1] * t
+            } else {
+                let lo = (b0.floor() as usize).min(bins.len() - 1);
+                let hi = (b1.ceil() as usize).min(bins.len() - 1);
+                bins[lo..=hi].iter().cloned().fold(f32::MIN, f32::max)
+            };
+            let y = y_of(db);
+            if y < rect.bottom() - 0.5 {
+                painter.line_segment(
+                    [Pos2::new(x0 + 0.5, rect.bottom()), Pos2::new(x0 + 0.5, y)],
+                    Stroke::new(1.0, fill),
+                );
+            }
+            top_pts.push(Pos2::new(x0 + 0.5, y));
+        }
+        painter.add(Shape::line(top_pts, Stroke::new(1.5, top)));
+
+        // Spitzenwert
+        let (pf, pdb) = self.spectrum.peak(sr);
+        painter.text(
+            rect.right_top() + egui::vec2(-6.0, 4.0),
+            Align2::RIGHT_TOP,
+            format!("Peak {pf:.1} Hz · {pdb:.1} dB"),
+            FontId::monospace(11.0),
+            Color32::from_white_alpha(170),
+        );
+        painter.text(
+            rect.left_top() + egui::vec2(6.0, 4.0),
+            Align2::LEFT_TOP,
+            format!("Spektrum · FFT {} · {:.1} Hz pro Bin", self.spectrum.size(), df),
+            FontId::monospace(11.0),
+            Color32::from_white_alpha(150),
+        );
+
+        // Fadenkreuz unter der Maus
+        if let Some(p) = hover {
+            if rect.contains(p) {
+                let f = f_of(p.x);
+                let d = -self.db_range * (p.y - rect.top()) / rect.height();
+                painter.line_segment(
+                    [Pos2::new(p.x, rect.top()), Pos2::new(p.x, rect.bottom())],
+                    Stroke::new(1.0, Color32::from_white_alpha(70)),
+                );
+                painter.text(
+                    p + egui::vec2(8.0, -8.0),
+                    Align2::LEFT_BOTTOM,
+                    format!("{f:.0} Hz · {d:.0} dB"),
+                    FontId::monospace(11.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+    }
+}
+
+impl eframe::App for ScopeApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        if ctx.input(|i| i.key_pressed(egui::Key::H)) {
+            self.show_controls = !self.show_controls;
+        }
+        self.update_data(dt);
+
+        // Halbtransparenter Hintergrund, Deckkraft per Regler
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(self.bg_alpha));
+
+        if self.show_controls {
+            self.controls(ui);
+            ui.separator();
+        }
+
+        let avail = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+        if !self.decorations && resp.drag_started() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        let painter = ui.painter_at(avail);
+        let gap = 6.0;
+        match (self.show_scope, self.show_spectrum) {
+            (true, true) => {
+                let h = (avail.height() - gap) * 0.36;
+                let scope = Rect::from_min_size(avail.min, egui::vec2(avail.width(), h));
+                let spec = Rect::from_min_max(Pos2::new(avail.left(), scope.bottom() + gap), avail.max);
+                self.draw_scope(&painter, scope);
+                self.draw_spectrum(&painter, spec, resp.hover_pos());
+            }
+            (true, false) => self.draw_scope(&painter, avail),
+            (false, true) => self.draw_spectrum(&painter, avail, resp.hover_pos()),
+            _ => {}
+        }
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
