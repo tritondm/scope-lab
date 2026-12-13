@@ -1,48 +1,64 @@
 # scope-lab
 
-Oszilloskop und Spektrum-Analysator in einem transparenten Fenster, in Rust mit `egui`.
-Quelle wählbar: echte Eingänge (zum Beispiel das Xenyx per USB), Monitor eines Ausgangs
-(was der Rechner abspielt) oder ein Demo-Testsignal.
+An oscilloscope and spectrum analyser in one transparent window, written in Rust with `egui`.
+Pick the source: a real input (for example a USB mixer), the monitor of an output
+(whatever the computer is playing), or a built-in demo signal.
 
-## Starten
+![scope-lab showing the demo signal: a sawtooth on the scope and its harmonics in the spectrum](docs/screenshot.png)
+
+The window follows the active [Omarchy](https://omarchy.org) theme live (colours are read from
+`~/.local/state/omarchy/current/theme/colors.toml`). Without Omarchy it uses a dark fallback palette.
+
+## Install
 
 ```
-cargo run --release              # erster Eingang, sonst Demo
-cargo run --release -- --demo    # Testsignal: 110-Hz-Sägezahn, dessen Filter auf- und zugeht
-cargo run --release -- --list    # Eingänge und Monitore auflisten
-cargo run --release -- --probe pipewire:input_default   # 1,5 s hören, Pegel + Peak ausgeben (ohne Fenster)
+./install.sh
 ```
 
-## Bedienung
+Builds a release binary and installs it for the current user into `~/.local`
+(binary, icon and `.desktop` entry), so it shows up in the app launcher as "Scope Lab".
+Needs a Rust toolchain; audio goes through PipeWire (via `cpal`).
 
-| Was | Wie |
+## Run
+
+```
+scope-lab                # first real input, else the demo signal
+scope-lab --demo         # demo signal: a 110 Hz sawtooth whose filter opens and closes
+scope-lab --alpha 255    # start with an opaque background (0 = fully transparent)
+scope-lab --list         # list inputs and output monitors
+scope-lab --probe pipewire:input_default   # listen for 1.5 s and print level and peak (no window)
+```
+
+## Controls
+
+| What | How |
 |---|---|
-| Quelle | Auswahlfeld oben ("Eingang: …" oder "Monitor: …") |
-| Hintergrund | Regler "Hintergrund" (0 = komplett durchsichtig) |
-| Steuerung ausblenden | Taste **H** |
-| Oszi | Länge (Zeitfenster), Verstärkung, Trigger an/aus und Pegel |
-| Spektrum | FFT-Größe, dB-Bereich, Abfall (Glättung); Maus zeigt Frequenz und Pegel |
-| Fenster | "Rahmen" aus = randlos (Ziehen mit der Maus), "Immer oben" |
+| Source | Drop-down at the top ("Input: …" or "Monitor: …") |
+| Background | "Background" slider (0 = fully transparent) |
+| Hide the controls | **H** |
+| Scope | length (time window), gain, trigger on/off and level |
+| Spectrum | FFT size, dB range, fall rate (smoothing); hover shows frequency and level |
+| Window | "Title bar" toggles a client-side title bar; without it, drag the window with the mouse. "Always on top" |
 
-Das Spektrum ist logarithmisch (20 Hz bis 20 kHz) in dBFS: ein Vollaussteuerungs-Sinus ergibt 0 dB.
-Die Peak-Frequenz ist per Parabel zwischen den Bins verfeinert.
+The spectrum is logarithmic (20 Hz to 20 kHz) in dBFS: a full-scale sine reads 0 dB.
+The peak frequency is refined with a parabola between bins, so it is finer than the bin width.
 
 ## Hyprland
 
-`Immer oben` kann unter Wayland nicht jeder Compositor erfüllen. In Hyprland lässt sich das Fenster
-mit einer Window-Rule schwebend und angeheftet halten (Klasse `scope-lab`). Die Syntax hängt von der
-Hyprland-Version ab, siehe die Omarchy-Doku.
+"Always on top" cannot be honoured by every Wayland compositor. On Hyprland, a window rule for the
+class `scope-lab` can keep the window floating and pinned; the rule syntax depends on your Hyprland version.
 
-## Aufbau
+## Layout
 
-- `src/audio.rs`: Geräteliste, Eingangsstrom (cpal, PipeWire-Host), Ringpuffer, Demo-Signal
-- `src/dsp.rs`: FFT-Spektrum (Hann-Fenster, dBFS, Glättung) und Oszi-Trigger, mit Tests
-- `src/app.rs`: Oberfläche und Zeichnen
+- `src/audio.rs`: device list, input stream (cpal, PipeWire host), ring buffer, demo signal
+- `src/dsp.rs`: FFT spectrum (Hann window, dBFS, smoothing) and scope trigger, with tests
+- `src/theme.rs`: Omarchy palette and a watcher that notices theme switches
+- `src/app.rs`: user interface and drawing
 - Tests: `cargo test`
 
-## Bekannte Grenzen
+## Known limits
 
-- Mono-Mischung aller Kanäle, kein Stereo-/Korrelationsbild.
-- Der Audio-Callback sperrt den Ringpuffer kurz (Mutex); für diese Anwendung genügt das.
-- Beim Wechsel der Quelle schreibt cpal manchmal "Device disconnected" ins Terminal. Das ist harmlos.
-- Langsame Spannungen (LFO, Hüllkurven) zeigt ein Audioeingang nicht, weil er Gleichspannung abschneidet.
+- All channels are mixed down to mono; there is no stereo or correlation view.
+- The audio callback briefly locks the ring buffer (mutex); that is enough for this use.
+- Switching sources can make cpal print "Device disconnected" in the terminal. It is harmless.
+- Slow voltages (LFOs, envelopes) do not show up on an audio input, because it blocks DC.

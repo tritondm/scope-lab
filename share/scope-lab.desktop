@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Scope Lab
+Name[de]=Scope Lab
+Comment=Oscilloscope and spectrum analyser for audio inputs
+Comment[de]=Oszilloskop und Spektrum-Analysator für Audio-Eingänge
+Exec=scope-lab
+Icon=scope-lab
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupWMClass=scope-lab

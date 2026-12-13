@@ -1,4 +1,4 @@
-//! Audioeingang (cpal) und ein Demo-Testsignal ohne Hardware.
+//! Audio input (cpal) and a demo test signal that needs no hardware.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 const RING_LEN: usize = 1 << 16;
 
-/// Ringpuffer mit den zuletzt gehörten Mono-Samples.
+/// Ring buffer holding the most recently heard mono samples.
 pub struct Ring {
     data: Vec<f32>,
     pos: usize,
@@ -32,8 +32,8 @@ impl Ring {
         self.sample_rate = sample_rate;
     }
 
-    /// Kopiert die letzten `n` Samples (älteste zuerst) nach `out`. Fehlende
-    /// Samples am Anfang werden mit Stille aufgefüllt.
+    /// Copies the last `n` samples (oldest first) into `out`. Missing
+    /// samples at the start are padded with silence.
     pub fn latest(&self, n: usize, out: &mut Vec<f32>) {
         out.clear();
         let n = n.min(RING_LEN);
@@ -48,14 +48,14 @@ impl Ring {
 
 pub type SharedRing = Arc<Mutex<Ring>>;
 
-/// Ein auswählbarer Eingang.
+/// One selectable input.
 #[derive(Clone)]
 pub struct InputInfo {
     pub id: String,
     pub label: String,
 }
 
-/// Bevorzugt den PipeWire-Host (jedes Gerät einzeln wählbar), sonst ALSA.
+/// Prefers the PipeWire host (every device selectable on its own), else ALSA.
 fn host() -> cpal::Host {
     cpal::host_from_id(cpal::HostId::PipeWire).unwrap_or_else(|_| cpal::default_host())
 }
@@ -82,17 +82,17 @@ pub fn list_inputs() -> Vec<InputInfo> {
     out.into_iter().map(|(_, i)| i).collect()
 }
 
-/// Sortierung und lesbare Namen: echte Eingänge zuerst, Ausgänge dahinter als
-/// "Monitor" (hört mit, was der Rechner dort abspielt).
+/// Ordering and readable names: real inputs first, outputs after them as
+/// "Monitor" (listens to what the computer plays there).
 fn classify(id: &str, raw: &str) -> (u8, String) {
     if id.ends_with(":input_default") {
-        (0, "Standard-Eingang (PipeWire)".to_string())
+        (0, "Default input (PipeWire)".to_string())
     } else if id.ends_with(":sink_default") {
-        (3, "Monitor: Standard-Ausgang (was der Rechner abspielt)".to_string())
+        (3, "Monitor: default output (what the computer plays)".to_string())
     } else if id.contains("alsa_output") || id.contains(":sink") {
         (4, format!("Monitor: {raw}"))
     } else if id.contains("alsa_input") {
-        (1, format!("Eingang: {raw}"))
+        (1, format!("Input: {raw}"))
     } else if id.ends_with(":pipewire") {
         (5, raw.to_string())
     } else {
@@ -100,8 +100,8 @@ fn classify(id: &str, raw: &str) -> (u8, String) {
     }
 }
 
-/// ALSA-Plugins wie "null" oder die Sample-Rate-Wandler sind keine Eingänge,
-/// an denen man etwas misst.
+/// ALSA plugins such as "null" or the sample-rate converters are not inputs
+/// worth measuring.
 fn is_plugin_noise(id: &str) -> bool {
     const PLUGINS: [&str; 9] =
         ["null", "lavrate", "samplerate", "speexrate", "oss", "speex", "upmix", "vdownmix", "usbstream"];
@@ -109,7 +109,7 @@ fn is_plugin_noise(id: &str) -> bool {
     PLUGINS.iter().any(|p| name == *p || name.starts_with(&format!("{p}:")))
 }
 
-/// Läuft, solange das Objekt lebt. Beim Wegwerfen stoppt der Strom.
+/// Runs as long as the object lives; dropping it stops the stream.
 pub struct Capture {
     _stream: cpal::Stream,
     pub sample_rate: u32,
@@ -119,11 +119,11 @@ pub struct Capture {
 
 pub fn open_input(id: &str, ring: SharedRing) -> Result<Capture, String> {
     let host = host();
-    let dev_id = id.parse().map_err(|e| format!("Ungültige Geräte-ID: {e}"))?;
-    let device = host.device_by_id(&dev_id).ok_or("Gerät nicht gefunden")?;
+    let dev_id = id.parse().map_err(|e| format!("Invalid device id: {e}"))?;
+    let device = host.device_by_id(&dev_id).ok_or("Device not found")?;
     let config = device
         .default_input_config()
-        .map_err(|e| format!("Keine Eingangskonfiguration: {e}"))?;
+        .map_err(|e| format!("No input configuration: {e}"))?;
     let sample_rate = config.sample_rate();
     let channels = config.channels();
     let format = config.sample_format();
@@ -135,9 +135,9 @@ pub fn open_input(id: &str, ring: SharedRing) -> Result<Capture, String> {
         SampleFormat::I16 => build::<i16>(&device, &cfg, channels, ring)?,
         SampleFormat::I32 => build::<i32>(&device, &cfg, channels, ring)?,
         SampleFormat::U16 => build::<u16>(&device, &cfg, channels, ring)?,
-        other => return Err(format!("Sample-Format {other} wird noch nicht unterstützt")),
+        other => return Err(format!("Sample format {other} is not supported yet")),
     };
-    stream.play().map_err(|e| format!("Start fehlgeschlagen: {e}"))?;
+    stream.play().map_err(|e| format!("Could not start the stream: {e}"))?;
     Ok(Capture { _stream: stream, sample_rate, channels, format: format.to_string() })
 }
 
@@ -158,19 +158,19 @@ where
             move |data: &[T], _: &_| {
                 let Ok(mut ring) = ring.lock() else { return };
                 for frame in data.chunks(ch) {
-                    // Mono-Mischung aus allen Kanälen
+                    // mono mix of all channels
                     let sum: f32 = frame.iter().map(|s| s.to_sample::<f32>()).sum();
                     ring.push(sum / frame.len() as f32);
                 }
             },
-            |e| eprintln!("Audiofehler: {e}"),
+            |e| eprintln!("Audio error: {e}"),
             None,
         )
-        .map_err(|e| format!("Strom konnte nicht gebaut werden: {e}"))
+        .map_err(|e| format!("Could not build the stream: {e}"))
 }
 
-/// Testsignal: Sägezahn (110 Hz) aus Obertönen, dessen Grenzfrequenz langsam
-/// auf- und zugeht. Im Spektrum sieht man die Obertöne kommen und gehen.
+/// Test signal: a 110 Hz sawtooth built from harmonics whose cutoff slowly
+/// opens and closes. The spectrum shows the harmonics coming and going.
 pub struct Demo {
     phase: f32,
     t: f32,

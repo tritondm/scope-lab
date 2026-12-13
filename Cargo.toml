@@ -6,4 +6,5 @@ edition = "2024"
 [dependencies]
 cpal = { version = "0.18.2", features = ["pipewire"] }
 eframe = "0.38.0"
+notify = "9.0.0"
 rustfft = "6.4.1"

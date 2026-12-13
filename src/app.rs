@@ -1,7 +1,8 @@
-//! Oberfläche: Oszilloskop und Spektrum-Analysator in einem transparenten Fenster.
+//! User interface: oscilloscope and spectrum analyser in one transparent window.
 
 use crate::audio::{self, Capture, Demo, InputInfo, Ring, SharedRing, DEMO_RATE};
 use crate::dsp::{trigger_start, Spectrum};
+use crate::theme::{self, Palette};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, ViewportCommand,
 };
@@ -24,6 +25,8 @@ pub struct ScopeApp {
     demo: Demo,
     ring: SharedRing,
     error: Option<String>,
+    theme: Palette,
+    theme_watch: theme::Watch,
 
     spectrum: Spectrum,
     scratch: Vec<f32>,
@@ -50,7 +53,9 @@ pub struct ScopeApp {
 }
 
 impl ScopeApp {
-    pub fn new(demo_only: bool) -> Self {
+    pub fn new(demo_only: bool, alpha: Option<u8>, ctx: egui::Context) -> Self {
+        let palette = theme::load();
+        ctx.set_visuals(palette.visuals());
         let inputs = audio::list_inputs();
         let ring: SharedRing = Arc::new(Mutex::new(Ring::new(DEMO_RATE)));
         let mut app = Self {
@@ -58,6 +63,8 @@ impl ScopeApp {
             source: Source::Demo,
             capture: None,
             demo: Demo::new(),
+            theme: palette,
+            theme_watch: theme::Watch::new(ctx),
             ring,
             error: None,
             spectrum: Spectrum::new(4096),
@@ -65,9 +72,9 @@ impl ScopeApp {
             show_controls: true,
             show_scope: true,
             show_spectrum: true,
-            bg_alpha: 140,
+            bg_alpha: alpha.unwrap_or(140),
             always_on_top: false,
-            decorations: true,
+            decorations: false,
             scope_len: 1024,
             scope_gain: 1.0,
             trigger_on: true,
@@ -78,7 +85,7 @@ impl ScopeApp {
             f_max: 20_000.0,
         };
         if !demo_only {
-            // Standardmäßig auf den ersten echten Eingang schalten, falls vorhanden.
+            // Switch to the first real input by default, if there is one.
             if let Some(first) = app.inputs.first().cloned() {
                 app.select(Source::Input(first.id));
             }
@@ -106,7 +113,7 @@ impl ScopeApp {
 
     fn source_label(&self) -> String {
         match &self.source {
-            Source::Demo => "Demo-Testsignal".to_string(),
+            Source::Demo => "Demo signal".to_string(),
             Source::Input(id) => self
                 .inputs
                 .iter()
@@ -123,12 +130,12 @@ impl ScopeApp {
     fn controls(&mut self, ui: &mut egui::Ui) {
         let mut chosen: Option<Source> = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label("Quelle:");
-            egui::ComboBox::from_id_salt("quelle")
+            ui.label("Source:");
+            egui::ComboBox::from_id_salt("source")
                 .width(260.0)
                 .selected_text(self.source_label())
                 .show_ui(ui, |ui| {
-                    if ui.selectable_label(self.source == Source::Demo, "Demo-Testsignal").clicked() {
+                    if ui.selectable_label(self.source == Source::Demo, "Demo signal").clicked() {
                         chosen = Some(Source::Demo);
                     }
                     for inp in &self.inputs {
@@ -138,22 +145,22 @@ impl ScopeApp {
                         }
                     }
                 });
-            if ui.button("Neu laden").on_hover_text("Geräteliste neu einlesen").clicked() {
+            if ui.button("Refresh").on_hover_text("Rescan audio devices").clicked() {
                 self.inputs = audio::list_inputs();
             }
             ui.separator();
-            ui.label("Hintergrund:");
+            ui.label("Background:");
             ui.add(egui::Slider::new(&mut self.bg_alpha, 0..=255).show_value(false));
             ui.separator();
-            ui.checkbox(&mut self.show_scope, "Oszi");
-            ui.checkbox(&mut self.show_spectrum, "Spektrum");
-            ui.checkbox(&mut self.freeze, "Einfrieren");
+            ui.checkbox(&mut self.show_scope, "Scope");
+            ui.checkbox(&mut self.show_spectrum, "Spectrum");
+            ui.checkbox(&mut self.freeze, "Freeze");
             ui.separator();
             let ctx = ui.ctx().clone();
-            if ui.checkbox(&mut self.decorations, "Rahmen").changed() {
+            if ui.checkbox(&mut self.decorations, "Title bar").changed() {
                 ctx.send_viewport_cmd(ViewportCommand::Decorations(self.decorations));
             }
-            if ui.checkbox(&mut self.always_on_top, "Immer oben").changed() {
+            if ui.checkbox(&mut self.always_on_top, "Always on top").changed() {
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if self.always_on_top {
                     egui::WindowLevel::AlwaysOnTop
                 } else {
@@ -162,14 +169,14 @@ impl ScopeApp {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("Oszi: Länge");
+            ui.label("Scope: length");
             ui.add(egui::Slider::new(&mut self.scope_len, 128..=4096).logarithmic(true));
-            ui.label("Verstärkung");
+            ui.label("Gain");
             ui.add(egui::Slider::new(&mut self.scope_gain, 0.25..=16.0).logarithmic(true));
             ui.checkbox(&mut self.trigger_on, "Trigger");
-            ui.add(egui::Slider::new(&mut self.trigger_level, -1.0..=1.0).text("Pegel"));
+            ui.add(egui::Slider::new(&mut self.trigger_level, -1.0..=1.0).text("Level"));
             ui.separator();
-            ui.label("Spektrum: FFT");
+            ui.label("Spectrum: FFT");
             let mut size = self.spectrum.size();
             egui::ComboBox::from_id_salt("fft")
                 .selected_text(size.to_string())
@@ -181,18 +188,18 @@ impl ScopeApp {
             if size != self.spectrum.size() {
                 self.spectrum = Spectrum::new(size);
             }
-            ui.label("Bereich");
+            ui.label("Range");
             ui.add(egui::Slider::new(&mut self.db_range, 40.0..=120.0).suffix(" dB"));
-            ui.label("Abfall");
+            ui.label("Fall");
             ui.add(egui::Slider::new(&mut self.fall_db, 0.0..=6.0).suffix(" dB"));
         });
         if let Some(err) = &self.error {
-            ui.colored_label(Color32::LIGHT_RED, err);
+            ui.colored_label(self.theme.red, err);
         }
         if let Some(c) = &self.capture {
-            ui.weak(format!("{} Hz · {} Kanäle · {}  (H blendet die Steuerung aus)", c.sample_rate, c.channels, c.format));
+            ui.weak(format!("{} Hz · {} ch · {}  (H hides the controls)", c.sample_rate, c.channels, c.format));
         } else {
-            ui.weak("H blendet die Steuerung aus");
+            ui.weak("H hides the controls");
         }
         if let Some(s) = chosen {
             self.select(s);
@@ -201,7 +208,7 @@ impl ScopeApp {
 
     fn update_data(&mut self, dt: f32) {
         if self.source == Source::Demo && !self.freeze {
-            // Das Demo-Signal läuft nur, wenn keine echte Quelle aktiv ist.
+            // The demo signal only runs when no real source is active.
             {
                 let mut r = self.ring.lock().unwrap();
                 if r.sample_rate != DEMO_RATE {
@@ -221,8 +228,8 @@ impl ScopeApp {
     // ---------------------------------------------------------------- Zeichnen
 
     fn draw_scope(&mut self, painter: &egui::Painter, rect: Rect) {
-        let line = Color32::from_rgb(255, 190, 70);
-        let grid = Color32::from_white_alpha(28);
+        let line = self.theme.accent;
+        let grid = self.theme.fg(28);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, grid), egui::StrokeKind::Inside);
         for i in 1..4 {
             let y = rect.top() + rect.height() * i as f32 / 4.0;
@@ -270,17 +277,17 @@ impl ScopeApp {
         painter.text(
             rect.left_top() + egui::vec2(6.0, 4.0),
             Align2::LEFT_TOP,
-            format!("Oszi · {ms:.1} ms Fenster · Verstärkung ×{:.2}", self.scope_gain),
+            format!("Scope · {ms:.1} ms window · gain ×{:.2}", self.scope_gain),
             FontId::monospace(11.0),
-            Color32::from_white_alpha(150),
+            self.theme.fg(150),
         );
     }
 
     fn draw_spectrum(&self, painter: &egui::Painter, rect: Rect, hover: Option<Pos2>) {
         let sr = self.sample_rate();
         let f_max = self.f_max.min(sr / 2.0);
-        let grid = Color32::from_white_alpha(28);
-        let text = Color32::from_white_alpha(130);
+        let grid = self.theme.fg(28);
+        let text = self.theme.fg(130);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, grid), egui::StrokeKind::Inside);
 
         let x_of = |f: f32| rect.left() + rect.width() * (f / F_MIN).ln() / (f_max / F_MIN).ln();
@@ -299,7 +306,7 @@ impl ScopeApp {
             let major = matches!(f as u32, 100 | 1000 | 10_000);
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(1.0, if major { Color32::from_white_alpha(50) } else { grid }),
+                Stroke::new(1.0, if major { self.theme.fg(50) } else { grid }),
             );
             if major {
                 let label = if f >= 1000.0 { format!("{} k", f / 1000.0) } else { format!("{f}") };
@@ -321,7 +328,7 @@ impl ScopeApp {
                 [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
                 Stroke::new(1.0, grid),
             );
-            let (anchor, dy) = if db == 0.0 { (Align2::LEFT_TOP, 2.0) } else { (Align2::LEFT_BOTTOM, -2.0) };
+            let (anchor, dy) = if db == 0.0 { (Align2::LEFT_TOP, 16.0) } else { (Align2::LEFT_BOTTOM, -2.0) };
             painter.text(
                 Pos2::new(rect.left() + 4.0, y + dy),
                 anchor,
@@ -332,19 +339,19 @@ impl ScopeApp {
             db -= step;
         }
 
-        // Kurve: pro Pixelspalte der lauteste Bin im zugehörigen Frequenzband.
+        // Curve: per pixel column, the loudest bin in its frequency band.
         let bins = &self.spectrum.db;
         let df = sr / self.spectrum.size() as f32;
         let width = rect.width().floor().max(2.0) as usize;
-        let fill = Color32::from_rgba_unmultiplied(70, 220, 190, 70);
-        let top = Color32::from_rgb(90, 240, 205);
+        let fill = { let c = self.theme.secondary; Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 70) };
+        let top = self.theme.secondary;
         let mut top_pts = Vec::with_capacity(width);
         for col in 0..width {
             let x0 = rect.left() + col as f32;
             let (f0, f1) = (f_of(x0), f_of(x0 + 1.0));
             let (b0, b1) = (f0 / df, f1 / df);
             let db = if b1 - b0 < 1.0 {
-                // Weniger als ein Bin pro Spalte: linear interpolieren
+                // Less than one bin per column: interpolate linearly
                 let c = (b0 + b1) / 2.0;
                 let i = (c.floor() as usize).min(bins.len() - 2);
                 let t = c - i as f32;
@@ -372,31 +379,31 @@ impl ScopeApp {
             Align2::RIGHT_TOP,
             format!("Peak {pf:.1} Hz · {pdb:.1} dB"),
             FontId::monospace(11.0),
-            Color32::from_white_alpha(170),
+            self.theme.fg(170),
         );
         painter.text(
             rect.left_top() + egui::vec2(6.0, 4.0),
             Align2::LEFT_TOP,
-            format!("Spektrum · FFT {} · {:.1} Hz pro Bin", self.spectrum.size(), df),
+            format!("Spectrum · FFT {} · {:.1} Hz per bin", self.spectrum.size(), df),
             FontId::monospace(11.0),
-            Color32::from_white_alpha(150),
+            self.theme.fg(150),
         );
 
-        // Fadenkreuz unter der Maus
+        // Crosshair under the mouse
         if let Some(p) = hover {
             if rect.contains(p) {
                 let f = f_of(p.x);
                 let d = -self.db_range * (p.y - rect.top()) / rect.height();
                 painter.line_segment(
                     [Pos2::new(p.x, rect.top()), Pos2::new(p.x, rect.bottom())],
-                    Stroke::new(1.0, Color32::from_white_alpha(70)),
+                    Stroke::new(1.0, self.theme.fg(70)),
                 );
                 painter.text(
                     p + egui::vec2(8.0, -8.0),
                     Align2::LEFT_BOTTOM,
                     format!("{f:.0} Hz · {d:.0} dB"),
                     FontId::monospace(11.0),
-                    Color32::WHITE,
+                    self.theme.foreground,
                 );
             }
         }
@@ -410,22 +417,27 @@ impl eframe::App for ScopeApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.theme_watch.take_changed() {
+            self.theme = theme::load();
+            ctx.set_visuals(self.theme.visuals());
+        }
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
         if ctx.input(|i| i.key_pressed(egui::Key::H)) {
             self.show_controls = !self.show_controls;
         }
         self.update_data(dt);
 
-        // Halbtransparenter Hintergrund, Deckkraft per Regler
+        // Semi-transparent background, opacity set by the slider
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(self.bg_alpha));
+        ui.painter().rect_filled(full, 0.0, { let c = self.theme.background; Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), self.bg_alpha) });
 
         if self.show_controls {
             self.controls(ui);
             ui.separator();
         }
 
-        let avail = ui.available_rect_before_wrap();
+        // The controls row can grow wider than the window; never draw beyond it.
+        let avail = ui.available_rect_before_wrap().intersect(full);
         let resp = ui.allocate_rect(avail, Sense::click_and_drag());
         if !self.decorations && resp.drag_started() {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);

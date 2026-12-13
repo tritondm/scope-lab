@@ -1,9 +1,9 @@
-//! Signalverarbeitung: FFT-Spektrum und Oszi-Trigger.
+//! Signal processing: FFT spectrum and scope trigger.
 
 use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use std::sync::Arc;
 
-/// Spektrum-Analysator: Hann-Fenster, FFT, Betrag in dBFS, Glättung (schneller
+/// Spectrum analyser: Hann window, FFT, magnitude in dBFS, smoothing (fast
 /// Anstieg, langsames Abfallen).
 pub struct Spectrum {
     n: usize,
@@ -11,7 +11,7 @@ pub struct Spectrum {
     window: Vec<f32>,
     win_sum: f32,
     scratch: Vec<Complex<f32>>,
-    /// Geglättete Pegel in dBFS, `n / 2` Bins (0 Hz bis Nyquist).
+    /// Smoothed levels in dBFS, `n / 2` bins (0 Hz up to Nyquist).
     pub db: Vec<f32>,
 }
 
@@ -37,8 +37,8 @@ impl Spectrum {
         self.n
     }
 
-    /// Verarbeitet die letzten `n` Samples. `fall_db` ist, wie viel dB pro Aufruf
-    /// ein Balken maximal absinkt (0 = keine Glättung).
+    /// Processes the last `n` samples. `fall_db` is how many dB per call
+    /// a bar may fall at most (0 = no smoothing).
     pub fn process(&mut self, samples: &[f32], fall_db: f32) {
         if samples.len() < self.n {
             return;
@@ -57,9 +57,9 @@ impl Spectrum {
         }
     }
 
-    /// Lautester Punkt (ohne Gleichanteil) als (Frequenz in Hz, dB). Die Frequenz
-    /// wird mit einer Parabel durch den Peak und seine Nachbarn verfeinert, damit
-    /// sie genauer ist als die Bin-Breite.
+    /// Loudest point (excluding DC) as (frequency in Hz, dB). The frequency
+    /// is refined with a parabola through the peak and its neighbours, so
+    /// it is more precise than the bin width.
     pub fn peak(&self, sample_rate: f32) -> (f32, f32) {
         let mut best = 1;
         for k in 1..self.db.len() {
@@ -80,9 +80,9 @@ impl Spectrum {
     }
 }
 
-/// Sucht den Startpunkt für das Oszi: eine steigende Flanke durch `level`,
-/// vorher musste das Signal mindestens `level - hysteresis` unterschreiten
-/// (gegen Rauschen). Gibt 0 zurück, wenn es keine Flanke gibt.
+/// Finds the scope's start point: a rising edge through `level`;
+/// before it the signal must have dropped below `level - hysteresis`
+/// (against noise). Returns 0 if there is no edge.
 pub fn trigger_start(samples: &[f32], len: usize, level: f32, hysteresis: f32) -> usize {
     if samples.len() < len + 2 {
         return 0;
@@ -111,31 +111,31 @@ mod tests {
     }
 
     #[test]
-    fn sinus_1khz_hat_peak_bei_1khz() {
+    fn sine_1khz_peaks_at_1khz() {
         let sr = 48000.0;
         let mut sp = Spectrum::new(4096);
         sp.process(&sine(1000.0, sr, 4096, 0.5), 0.0);
         let (f, db) = sp.peak(sr);
-        assert!((f - 1000.0).abs() < 2.0 * sr / 4096.0, "Peak bei {f} Hz");
+        assert!((f - 1000.0).abs() < 2.0 * sr / 4096.0, "peak at {f} Hz");
         // Amplitude 0,5 entspricht etwa -6 dBFS
         assert!((db + 6.0).abs() < 1.5, "Pegel {db} dB");
     }
 
     #[test]
-    fn peak_ist_genauer_als_ein_bin() {
+    fn peak_is_finer_than_one_bin() {
         let sr = 48000.0;
         let mut sp = Spectrum::new(4096);
         // 110 Hz liegt zwischen zwei Bins (Bin-Breite 11,7 Hz)
         sp.process(&sine(110.0, sr, 4096, 0.5), 0.0);
         let (f, _) = sp.peak(sr);
-        assert!((f - 110.0).abs() < 1.5, "Peak bei {f} Hz");
+        assert!((f - 110.0).abs() < 1.5, "peak at {f} Hz");
     }
 
     #[test]
-    fn vollaussteuerung_ist_null_dbfs() {
+    fn full_scale_is_zero_dbfs() {
         let sr = 48000.0;
         let mut sp = Spectrum::new(4096);
-        // Frequenz exakt auf einem Bin, damit nichts verschmiert
+        // frequency exactly on a bin so nothing smears
         let f = 100.0 * sr / 4096.0;
         sp.process(&sine(f, sr, 4096, 1.0), 0.0);
         let (_, db) = sp.peak(sr);
@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn glaettung_laesst_pegel_nur_langsam_fallen() {
+    fn smoothing_lets_levels_fall_slowly() {
         let sr = 48000.0;
         let mut sp = Spectrum::new(2048);
         sp.process(&sine(1000.0, sr, 2048, 0.5), 3.0);
@@ -154,18 +154,18 @@ mod tests {
     }
 
     #[test]
-    fn trigger_findet_steigende_flanke() {
+    fn trigger_finds_rising_edge() {
         let sr = 48000.0;
         let s = sine(200.0, sr, 4000, 0.8);
         let start = trigger_start(&s, 1000, 0.0, 0.05);
         assert!(start > 0);
         assert!(s[start - 1] < 0.0 && s[start] >= 0.0);
-        // Nach dem Trigger muss die Kurve steigen
+        // after the trigger the curve must rise
         assert!(s[start + 5] > s[start]);
     }
 
     #[test]
-    fn trigger_ohne_flanke_gibt_null() {
+    fn trigger_without_edge_returns_zero() {
         assert_eq!(trigger_start(&vec![0.5; 3000], 1000, 0.0, 0.05), 0);
         assert_eq!(trigger_start(&[0.0; 10], 1000, 0.0, 0.05), 0);
     }
