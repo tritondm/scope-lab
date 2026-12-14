@@ -306,16 +306,22 @@ impl ScopeApp {
                 continue;
             }
             let x = x_of(f);
-            let major = matches!(f as u32, 100 | 1000 | 10_000);
+            let major = matches!(f as u32, 100 | 1000 | 10_000 | 20_000);
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
                 Stroke::new(1.0, if major { self.theme.fg(50) } else { grid }),
             );
             if major {
-                let label = if f >= 1000.0 { format!("{} k", f / 1000.0) } else { format!("{f}") };
+                let label = if f >= 1000.0 { format!("{} kHz", f / 1000.0) } else { format!("{f} Hz") };
+                // The last label sits on the right edge: put it left of the line.
+                let (lx, anchor) = if x > rect.right() - 60.0 {
+                    (x - 3.0, Align2::RIGHT_BOTTOM)
+                } else {
+                    (x + 3.0, Align2::LEFT_BOTTOM)
+                };
                 painter.text(
-                    Pos2::new(x + 3.0, rect.bottom() - 3.0),
-                    Align2::LEFT_BOTTOM,
+                    Pos2::new(lx, rect.bottom() - 3.0),
+                    anchor,
                     label,
                     FontId::monospace(10.0),
                     text,
