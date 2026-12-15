@@ -127,14 +127,12 @@ impl ScopeApp {
         self.ring.lock().unwrap().sample_rate as f32
     }
 
+    /// The bar at the top: source, freeze and the settings menu.
     fn controls(&mut self, ui: &mut egui::Ui) {
-        // Shorter sliders so each row fits in a narrow window.
-        ui.spacing_mut().slider_width = 70.0;
         let mut chosen: Option<Source> = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Source:");
+        ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("source")
-                .width(260.0)
+                .width(240.0)
                 .selected_text(self.source_label())
                 .show_ui(ui, |ui| {
                     if ui.selectable_label(self.source == Source::Demo, "Demo signal").clicked() {
@@ -146,67 +144,124 @@ impl ScopeApp {
                             chosen = Some(Source::Input(inp.id.clone()));
                         }
                     }
-                });
-            if ui.button("Refresh").on_hover_text("Rescan audio devices").clicked() {
+                })
+                .response
+                .on_hover_text(
+                    "Audio source to analyse. \"Input\" is a microphone or line in, \
+                     \"Monitor\" is what the computer is playing.",
+                );
+            if ui.button("🔄").on_hover_text("Rescan audio devices").clicked() {
                 self.inputs = audio::list_inputs();
             }
-            ui.separator();
-            ui.label("Background:");
-            ui.add(egui::Slider::new(&mut self.bg_alpha, 0..=255).show_value(false));
-            ui.separator();
-            ui.checkbox(&mut self.show_scope, "Scope");
-            ui.checkbox(&mut self.show_spectrum, "Spectrum");
-            ui.checkbox(&mut self.freeze, "Freeze");
-            ui.separator();
-            let ctx = ui.ctx().clone();
-            if ui.checkbox(&mut self.decorations, "Title bar").changed() {
-                ctx.send_viewport_cmd(ViewportCommand::Decorations(self.decorations));
-            }
-            if ui.checkbox(&mut self.always_on_top, "Always on top").changed() {
-                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if self.always_on_top {
-                    egui::WindowLevel::AlwaysOnTop
-                } else {
-                    egui::WindowLevel::Normal
-                }));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Scope: length");
-            ui.add(egui::Slider::new(&mut self.scope_len, 128..=4096).logarithmic(true));
-            ui.label("Gain");
-            ui.add(egui::Slider::new(&mut self.scope_gain, 0.25..=16.0).logarithmic(true));
-            ui.checkbox(&mut self.trigger_on, "Trigger");
-            ui.add(egui::Slider::new(&mut self.trigger_level, -1.0..=1.0).text("Level"));
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Spectrum: FFT");
-            let mut size = self.spectrum.size();
-            egui::ComboBox::from_id_salt("fft")
-                .selected_text(size.to_string())
-                .show_ui(ui, |ui| {
-                    for s in FFT_SIZES {
-                        ui.selectable_value(&mut size, s, s.to_string());
-                    }
-                });
-            if size != self.spectrum.size() {
-                self.spectrum = Spectrum::new(size);
-            }
-            ui.label("Range");
-            ui.add(egui::Slider::new(&mut self.db_range, 40.0..=120.0).suffix(" dB"));
-            ui.label("Fall");
-            ui.add(egui::Slider::new(&mut self.fall_db, 0.0..=6.0).suffix(" dB"));
+            ui.toggle_value(&mut self.freeze, "⏸ Freeze")
+                .on_hover_text("Stop both views to look at the current picture. Click again to continue.");
+            let settings = ui.button("⚙ Settings").on_hover_text("Display, scope and spectrum settings");
+            egui::Popup::menu(&settings)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.settings(ui));
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(c) = &self.capture {
+                    ui.weak(format!("{} Hz · {} ch · {}", c.sample_rate, c.channels, c.format));
+                }
+            });
         });
         if let Some(err) = &self.error {
             ui.colored_label(self.theme.red, err);
         }
-        if let Some(c) = &self.capture {
-            ui.weak(format!("{} Hz · {} ch · {}  (H hides the controls)", c.sample_rate, c.channels, c.format));
-        } else {
-            ui.weak("H hides the controls");
-        }
         if let Some(s) = chosen {
             self.select(s);
         }
+    }
+
+    /// Content of the settings menu, grouped by display, scope and spectrum.
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(340.0);
+        ui.spacing_mut().slider_width = 170.0;
+        let ctx = ui.ctx().clone();
+
+        // One grid for all groups, so the controls line up.
+        egui::Grid::new("settings").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+            section(ui, "Display");
+            row(ui, "Background", "Opacity of the window background. 0 % is fully transparent, the desktop shows through.", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.bg_alpha, 0..=255)
+                        .custom_formatter(|v, _| format!("{:.0} %", v / 2.55))
+                        .custom_parser(|s| s.trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v * 2.55)),
+                )
+            });
+            row(ui, "Views", "Which views are shown. With both, the scope is on top and the spectrum below.", |ui| {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.show_scope, "Scope")
+                        .on_hover_text("Oscilloscope: the waveform over time.");
+                    ui.checkbox(&mut self.show_spectrum, "Spectrum")
+                        .on_hover_text("Spectrum analyser: the level per frequency.");
+                })
+                .response
+            });
+            row(ui, "Window", "Window behaviour.", |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(&mut self.decorations, "Title bar")
+                        .on_hover_text("Show a title bar. Without it, drag the window by the graph area.")
+                        .changed()
+                    {
+                        ctx.send_viewport_cmd(ViewportCommand::Decorations(self.decorations));
+                    }
+                    if ui
+                        .checkbox(&mut self.always_on_top, "Always on top")
+                        .on_hover_text("Keep the window above other windows. Not every Wayland compositor honours this.")
+                        .changed()
+                    {
+                        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if self.always_on_top {
+                            egui::WindowLevel::AlwaysOnTop
+                        } else {
+                            egui::WindowLevel::Normal
+                        }));
+                    }
+                })
+                .response
+            });
+
+            section(ui, "Scope");
+            row(ui, "Length", "Samples shown in the scope. More samples show a longer stretch of time; the scope header shows it in ms.", |ui| {
+                ui.add(egui::Slider::new(&mut self.scope_len, 128..=4096).logarithmic(true))
+            });
+            row(ui, "Gain", "Vertical magnification of the waveform, to see quiet signals.", |ui| {
+                ui.add(egui::Slider::new(&mut self.scope_gain, 0.25..=16.0).logarithmic(true).prefix("×"))
+            });
+            row(ui, "Trigger", "Holds a periodic waveform still: each picture starts where the signal rises through the level. Off: the waveform runs freely.", |ui| {
+                ui.checkbox(&mut self.trigger_on, "On")
+            });
+            row(ui, "Level", "Signal value at which the trigger fires, from −1 to 1. Only used when the trigger is on.", |ui| {
+                ui.add_enabled(self.trigger_on, egui::Slider::new(&mut self.trigger_level, -1.0..=1.0))
+            });
+
+            section(ui, "Spectrum");
+            let mut size = self.spectrum.size();
+            row(ui, "FFT size", "Samples per analysis. Larger sizes resolve frequencies more finely (Hz per bin), but react more slowly.", |ui| {
+                ui.horizontal(|ui| {
+                    for s in FFT_SIZES {
+                        let label = if s >= 1024 { format!("{}k", s / 1024) } else { s.to_string() };
+                        ui.selectable_value(&mut size, s, label)
+                            .on_hover_text(format!("{s} samples"));
+                    }
+                })
+                .response
+            });
+            if size != self.spectrum.size() {
+                self.spectrum = Spectrum::new(size);
+            }
+            row(ui, "Range", "How far below 0 dB the spectrum reaches. A larger range shows quieter components.", |ui| {
+                ui.add(egui::Slider::new(&mut self.db_range, 40.0..=120.0).suffix(" dB"))
+            });
+            row(ui, "Fall", "How many dB a peak may sink per frame. 0 holds the peaks, higher values make the display livelier.", |ui| {
+                ui.add(egui::Slider::new(&mut self.fall_db, 0.0..=6.0).suffix(" dB"))
+            });
+        });
+
+        ui.separator();
+        ui.weak("H hides the bar · Esc closes this menu");
     }
 
     fn update_data(&mut self, dt: f32) {
@@ -467,4 +522,17 @@ impl eframe::App for ScopeApp {
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
+}
+
+/// Heading of a group in the settings grid, on a row of its own.
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.label(egui::RichText::new(title).strong());
+    ui.end_row();
+}
+
+/// One row in a settings grid: label and control share the same tooltip.
+fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui) -> egui::Response) {
+    ui.label(label).on_hover_text(tip);
+    add(ui).on_hover_text(tip);
+    ui.end_row();
 }

@@ -30,7 +30,7 @@ scope-lab has one window and four small modules. Audio flows one way:
 - **Smoothing.** Bars rise instantly and fall by at most `fall_db` per frame.
 - **Scope trigger.** A rising edge through the level, armed only after the signal has been below
   `level - hysteresis`, so noise cannot cause jitter. With no edge the scope starts at sample 0.
-- **Drawing area.** The controls row may grow wider than the window, so the plot area is clamped to the window
+- **Drawing area.** The bar may grow wider than a very narrow window, so the plot area is clamped to the window
   rectangle (`intersect(full)` in `ScopeApp::ui`).
 - **Theme.** The palette is re-read when the watcher fires, never polled. A theme switch replaces files and
   symlinks inside `current/`, so the parent folder is watched, not the file.

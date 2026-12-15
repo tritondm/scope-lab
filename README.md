@@ -39,14 +39,21 @@ scope-lab --probe pipewire:input_default   # listen for 1.5 s and print level an
 
 ## Controls
 
-| What | How |
+The bar at the top holds the source, a rescan button, **Freeze** and **⚙ Settings**. Everything else is in the
+settings menu, grouped into Display, Scope and Spectrum; hovering a setting explains what it does.
+
+![The settings menu of scope-lab: Display, Scope and Spectrum settings in one drop-down](docs/settings.png)
+
+| What | Where |
 |---|---|
-| Source | Drop-down at the top ("Input: …" or "Monitor: …") |
-| Background | "Background" slider (0 = fully transparent) |
-| Hide the controls | **H** |
-| Scope | length (time window), gain, trigger on/off and level |
-| Spectrum | FFT size, dB range, fall rate (smoothing); hover shows frequency and level |
-| Window | "Title bar" toggles a client-side title bar; without it, drag the window with the mouse. "Always on top" |
+| Source | Drop-down in the bar ("Input: …" or "Monitor: …"), 🔄 rescans the devices |
+| Freeze | "⏸ Freeze" in the bar stops both views |
+| Display | Settings → background opacity (0 % = fully transparent), which views to show, title bar, always on top |
+| Scope | Settings → length (time window), gain, trigger on/off and level |
+| Spectrum | Settings → FFT size, dB range, fall rate (smoothing); hovering the spectrum shows frequency and level |
+| Hide the bar | **H** |
+
+Without the title bar, drag the window by the graph area.
 
 The spectrum is logarithmic (20 Hz to 20 kHz) in dBFS: a full-scale sine reads 0 dB.
 The peak frequency is refined with a parabola between bins, so it is finer than the bin width.

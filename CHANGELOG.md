@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Tidier controls: the bar keeps only source, rescan, Freeze and a ⚙ Settings menu; all other settings are
+  grouped there (Display, Scope, Spectrum) with a description on hover.
+
 ## 0.1.0
 
 - Oscilloscope with rising-edge trigger (hysteresis), adjustable time window and gain.
