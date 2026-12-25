@@ -37,6 +37,8 @@ pub struct ScopeApp {
     meter: Meter,
     /// Position in the stream up to which the meter has read.
     meter_pos: u64,
+    /// Seconds since the input last delivered anything.
+    idle: f32,
     frames: Vec<[f32; 2]>,
     dots: Vec<[f32; 2]>,
     scratch: Vec<f32>,
@@ -89,6 +91,7 @@ impl ScopeApp {
             spectrogram: Spectrogram::new(4096, 4.0),
             meter: Meter::default(),
             meter_pos: 0,
+            idle: 0.0,
             frames: Vec::new(),
             dots: Vec::new(),
             scratch: Vec::new(),
@@ -354,6 +357,21 @@ impl ScopeApp {
         ui.weak("H hides the bar · Esc closes this menu");
     }
 
+    /// Some systems send nothing at all while an output is silent (Windows does). Without
+    /// this the last sound would stay on screen.
+    fn fill_silence(&mut self, dt: f32) {
+        if self.capture.is_none() {
+            return;
+        }
+        let mut ring = self.ring.lock().unwrap();
+        self.idle = if ring.total() == self.meter_pos { self.idle + dt } else { 0.0 };
+        if self.idle > 0.3 {
+            for _ in 0..(dt * ring.sample_rate as f32) as usize {
+                ring.push_frame([0.0; 2]);
+            }
+        }
+    }
+
     fn update_data(&mut self, dt: f32) {
         if self.source == Source::Demo && !self.freeze {
             // The demo signal only runs when no real source is active.
@@ -368,6 +386,7 @@ impl ScopeApp {
         if self.freeze {
             return;
         }
+        self.fill_silence(dt);
         let need = self.spectrum.size().max(self.scope_len * 3);
         self.ring.lock().unwrap().latest(need, &mut self.scratch);
         self.spectrum.process(&self.scratch, self.fall_db);

@@ -1,3 +1,6 @@
+// No console window next to the app on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod audio;
 mod dsp;
@@ -7,7 +10,21 @@ mod theme;
 
 use eframe::egui;
 
+/// Lets `--list` and `--probe` print to the terminal they were started from.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    const PARENT: u32 = u32::MAX;
+    // Fails harmlessly when there is no parent console.
+    unsafe { AttachConsole(PARENT) };
+}
+
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    attach_console();
     // `scope-lab --demo` starts with the test signal instead of an input.
     if std::env::args().any(|a| a == "--list") {
         for i in audio::list_inputs() {

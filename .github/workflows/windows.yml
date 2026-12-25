@@ -1,0 +1,43 @@
+# Tests on Windows, starts the app once with a screenshot, and builds a zip that runs without installing.
+name: windows
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  # Links the C runtime in, so no extra download is needed on the target computer.
+  RUSTFLAGS: -C target-feature=+crt-static
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Start the app and take a screenshot
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $p = Start-Process target/release/scope-lab.exe -ArgumentList '--demo' -PassThru -RedirectStandardError stderr.txt
+          Start-Sleep 12
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$pwd/smoke.png")
+          Get-Content stderr.txt
+          if ($p.HasExited) { throw "scope-lab exited with code $($p.ExitCode)" }
+          $p.Kill()
+      - name: Pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory scope-lab | Out-Null
+          Copy-Item target/release/scope-lab.exe, README.md, CHANGELOG.md, LICENSE scope-lab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scope-lab-windows-x86_64
+          path: scope-lab
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshot
+          path: smoke.png

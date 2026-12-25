@@ -81,10 +81,21 @@ pub struct InputInfo {
 }
 
 /// Prefers the PipeWire host (every device selectable on its own), else ALSA.
+#[cfg(target_os = "linux")]
 fn host() -> cpal::Host {
     cpal::host_from_id(cpal::HostId::PipeWire).unwrap_or_else(|_| cpal::default_host())
 }
 
+#[cfg(not(target_os = "linux"))]
+fn host() -> cpal::Host {
+    cpal::default_host()
+}
+
+fn device_name(device: &cpal::Device, id: &str) -> String {
+    device.description().map(|d| d.to_string()).unwrap_or_else(|_| id.to_string())
+}
+
+#[cfg(target_os = "linux")]
 pub fn list_inputs() -> Vec<InputInfo> {
     let host = host();
     let mut out: Vec<(u8, InputInfo)> = Vec::new();
@@ -95,11 +106,7 @@ pub fn list_inputs() -> Vec<InputInfo> {
             if is_plugin_noise(&id) {
                 continue;
             }
-            let raw = d
-                .description()
-                .map(|desc| desc.to_string())
-                .unwrap_or_else(|_| id.clone());
-            let (rank, label) = classify(&id, &raw);
+            let (rank, label) = classify(&id, &device_name(&d, &id));
             out.push((rank, InputInfo { id, label }));
         }
     }
@@ -107,8 +114,31 @@ pub fn list_inputs() -> Vec<InputInfo> {
     out.into_iter().map(|(_, i)| i).collect()
 }
 
+/// Inputs first, then the outputs as "Monitor": Windows records an output that is
+/// opened as an input (loopback). The default device comes first in each group.
+#[cfg(not(target_os = "linux"))]
+pub fn list_inputs() -> Vec<InputInfo> {
+    let host = host();
+    let mut out: Vec<(u8, InputInfo)> = Vec::new();
+    let mut add = |device: cpal::Device, default: &Option<String>, rank: u8, kind: &str| {
+        let Ok(id) = device.id() else { return };
+        let id = id.to_string();
+        let is_default = default.as_ref() == Some(&id);
+        let label = format!("{kind}: {}", device_name(&device, &id));
+        out.push((if is_default { rank } else { rank + 1 }, InputInfo { id, label }));
+    };
+    let id_of = |d: Option<cpal::Device>| d.and_then(|d| d.id().ok()).map(|id| id.to_string());
+    let default_in = id_of(host.default_input_device());
+    host.input_devices().into_iter().flatten().for_each(|d| add(d, &default_in, 0, "Input"));
+    let default_out = id_of(host.default_output_device());
+    host.output_devices().into_iter().flatten().for_each(|d| add(d, &default_out, 2, "Monitor"));
+    out.sort_by_key(|(rank, _)| *rank);
+    out.into_iter().map(|(_, i)| i).collect()
+}
+
 /// Ordering and readable names: real inputs first, outputs after them as
 /// "Monitor" (listens to what the computer plays there).
+#[cfg(target_os = "linux")]
 fn classify(id: &str, raw: &str) -> (u8, String) {
     if id.ends_with(":input_default") {
         (0, "Default input (PipeWire)".to_string())
@@ -127,6 +157,7 @@ fn classify(id: &str, raw: &str) -> (u8, String) {
 
 /// ALSA plugins such as "null" or the sample-rate converters are not inputs
 /// worth measuring.
+#[cfg(target_os = "linux")]
 fn is_plugin_noise(id: &str) -> bool {
     const PLUGINS: [&str; 9] =
         ["null", "lavrate", "samplerate", "speexrate", "oss", "speex", "upmix", "vdownmix", "usbstream"];
@@ -148,6 +179,8 @@ pub fn open_input(id: &str, ring: SharedRing) -> Result<Capture, String> {
     let device = host.device_by_id(&dev_id).ok_or("Device not found")?;
     let config = device
         .default_input_config()
+        // An output on Windows, opened to hear what it plays.
+        .or_else(|e| device.default_output_config().map_err(|_| e))
         .map_err(|e| format!("No input configuration: {e}"))?;
     let sample_rate = config.sample_rate();
     let channels = config.channels();
