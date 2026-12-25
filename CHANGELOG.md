@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-25
 
 - Levels: peak with a 2 s hold, RMS and clip lights for left and right.
 - Stereo: vectorscope with automatic zoom, and phase correlation.

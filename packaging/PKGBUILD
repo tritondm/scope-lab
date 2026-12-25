@@ -1,8 +1,8 @@
 # Maintainer: tritondm <4564187+tritondm@users.noreply.github.com>
 pkgname=scope-lab
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
-pkgdesc='Transparent oscilloscope, spectrum analyser and spectrogram for audio inputs'
+pkgdesc='Transparent oscilloscope, spectrogram, spectrum, stereo and level meter for audio inputs'
 arch=('x86_64')
 url='https://github.com/tritondm/scope-lab'
 license=('MIT')

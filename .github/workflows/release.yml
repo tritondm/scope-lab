@@ -1,16 +1,16 @@
-# A version tag builds the Arch package in a clean container and publishes the release with it.
+# A version tag builds the Arch package and the Windows zip and publishes the release with both.
 name: release
 on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
   arch:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
-      - run: pacman -Syu --noconfirm --needed git github-cli
+      - run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@v4
       - name: Check that tag, Cargo.toml and PKGBUILD agree
         run: |
@@ -26,12 +26,53 @@ jobs:
           cd /pkg
           sudo -u build makepkg -s --noconfirm
           rm -f ./*-debug-*.pkg.tar.zst
-          sha256sum ./*.pkg.tar.zst | sed 's, \./, ,' > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: /pkg/*.pkg.tar.zst
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    env:
+      # Links the C runtime in, so no extra download is needed on the target computer.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Pack
+        shell: pwsh
+        run: |
+          $name = "scope-lab-$($env:GITHUB_REF_NAME.TrimStart('v'))-windows-x86_64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/release/scope-lab.exe, README.md, CHANGELOG.md, LICENSE $name
+          Compress-Archive $name "$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: "*.zip"
+          if-no-files-found: error
+
+  publish:
+    needs: [arch, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/files
+          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#v}"
           awk -v h="## $v" 'index($0, "## ") == 1 { on = index($0, h) == 1; next } on' CHANGELOG.md > /tmp/notes.md
+          cd /tmp/files
+          sha256sum * > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "scope-lab $v" --notes-file /tmp/notes.md /pkg/*.pkg.tar.zst /pkg/SHA256SUMS
+            --title "scope-lab $v" --notes-file /tmp/notes.md ./*

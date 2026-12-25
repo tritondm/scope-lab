@@ -22,12 +22,17 @@ The window follows the active [Omarchy](https://omarchy.org) theme live (colours
 On Arch and Omarchy, install the ready-made package from the [releases](https://github.com/tritondm/scope-lab/releases):
 
 ```
-sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.2.0/scope-lab-0.2.0-1-x86_64.pkg.tar.zst
+sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.3.0/scope-lab-0.3.0-1-x86_64.pkg.tar.zst
 ```
 
 It is built by GitHub Actions from the tagged source and is not signed. It does not update itself.
 
-Or build it yourself, on any distribution:
+**Windows 10 and 11:** download [scope-lab-0.3.0-windows-x86_64.zip](https://github.com/tritondm/scope-lab/releases/download/v0.3.0/scope-lab-0.3.0-windows-x86_64.zip),
+unpack it and start `scope-lab.exe`. Nothing gets installed. It needs a graphics driver with DirectX 12.
+The program is not signed, so Windows may warn on the first start ("More info", then "Run anyway").
+The Windows version is new: the window is tested, recording real audio is not yet. Reports are welcome.
+
+Or build it yourself, on any Linux distribution:
 
 ```
 ./install.sh
