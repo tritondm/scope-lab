@@ -19,6 +19,16 @@ The window follows the active [Omarchy](https://omarchy.org) theme live (colours
 
 ## Install
 
+On Arch and Omarchy, install the ready-made package from the [releases](https://github.com/tritondm/scope-lab/releases):
+
+```
+sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.2.0/scope-lab-0.2.0-1-x86_64.pkg.tar.zst
+```
+
+It is built by GitHub Actions from the tagged source and is not signed. It does not update itself.
+
+Or build it yourself, on any distribution:
+
 ```
 ./install.sh
 ```
