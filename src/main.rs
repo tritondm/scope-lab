@@ -22,6 +22,18 @@ fn attach_console() {
     unsafe { AttachConsole(PARENT) };
 }
 
+/// Windows only shows a transparent window with DirectX 12 drawing through DirectComposition.
+/// The environment variable `WGPU_BACKEND` still selects another backend.
+#[cfg(windows)]
+fn allow_transparency(options: &mut eframe::NativeOptions) {
+    use eframe::{egui_wgpu::WgpuSetup, wgpu};
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        let descriptor = &mut setup.instance_descriptor;
+        descriptor.backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::DX12);
+        descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    }
+}
+
 fn main() -> eframe::Result {
     #[cfg(windows)]
     attach_console();
@@ -41,7 +53,8 @@ fn main() -> eframe::Result {
     let demo_only = std::env::args().any(|a| a == "--demo");
     // `--alpha 0..255` sets the starting background opacity (255 = opaque).
     let alpha = std::env::args().position(|a| a == "--alpha").and_then(|i| std::env::args().nth(i + 1)).and_then(|v| v.parse::<u8>().ok());
-    let options = eframe::NativeOptions {
+    #[cfg_attr(not(windows), expect(unused_mut))]
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("scope-lab")
             .with_app_id("scope-lab")
@@ -50,6 +63,8 @@ fn main() -> eframe::Result {
             .with_decorations(false),
         ..Default::default()
     };
+    #[cfg(windows)]
+    allow_transparency(&mut options);
     eframe::run_native(
         "scope-lab",
         options,

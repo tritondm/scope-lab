@@ -75,7 +75,7 @@ pub struct ScopeApp {
 impl ScopeApp {
     pub fn new(demo_only: bool, alpha: Option<u8>, ctx: egui::Context) -> Self {
         let palette = theme::load();
-        ctx.set_visuals(palette.visuals());
+        palette.apply(&ctx);
         let inputs = audio::list_inputs();
         let ring: SharedRing = Arc::new(Mutex::new(Ring::new(DEMO_RATE)));
         let mut app = Self {
@@ -796,7 +796,7 @@ impl eframe::App for ScopeApp {
         let ctx = ui.ctx().clone();
         if self.theme_watch.take_changed() {
             self.theme = theme::load();
-            ctx.set_visuals(self.theme.visuals());
+            self.theme.apply(&ctx);
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
         if ctx.input(|i| i.key_pressed(egui::Key::H)) {

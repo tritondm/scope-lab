@@ -69,7 +69,15 @@ impl Palette {
         Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
     }
 
-    pub fn visuals(&self) -> egui::Visuals {
+    /// Uses this palette for all widgets. The light or dark mode is fixed to the palette's:
+    /// otherwise egui follows the system and shows its own colours when the two differ.
+    pub fn apply(&self, ctx: &egui::Context) {
+        let theme = if self.light { egui::Theme::Light } else { egui::Theme::Dark };
+        ctx.set_theme(theme);
+        ctx.set_visuals_of(theme, self.visuals());
+    }
+
+    fn visuals(&self) -> egui::Visuals {
         let mut v = if self.light { egui::Visuals::light() } else { egui::Visuals::dark() };
         v.selection.bg_fill = self.accent;
         v.selection.stroke.color = self.background;
@@ -135,6 +143,22 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palette_wins_over_the_system_theme() {
+        for light in [false, true] {
+            let ctx = egui::Context::default();
+            let palette = Palette { light, ..Palette::fallback() };
+            palette.apply(&ctx);
+            // The system reports the opposite mode afterwards.
+            let system = if light { egui::Theme::Dark } else { egui::Theme::Light };
+            let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+            ctx.run_ui(input, |_| {}).textures_delta.clear();
+            let visuals = ctx.global_style().visuals.clone();
+            assert_eq!(visuals.dark_mode, !light);
+            assert_eq!(visuals.override_text_color, Some(palette.foreground));
+        }
+    }
 
     #[test]
     fn reads_quoted_and_bare_colours() {
