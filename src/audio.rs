@@ -4,31 +4,39 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::sync::{Arc, Mutex};
 
-const RING_LEN: usize = 1 << 16;
+pub const RING_LEN: usize = 1 << 16;
 
 /// Ring buffer holding the most recently heard mono samples.
 pub struct Ring {
     data: Vec<f32>,
     pos: usize,
     filled: usize,
+    total: u64,
     pub sample_rate: u32,
 }
 
 impl Ring {
     pub fn new(sample_rate: u32) -> Self {
-        Self { data: vec![0.0; RING_LEN], pos: 0, filled: 0, sample_rate }
+        Self { data: vec![0.0; RING_LEN], pos: 0, filled: 0, total: 0, sample_rate }
     }
 
     pub fn push(&mut self, s: f32) {
         self.data[self.pos] = s;
         self.pos = (self.pos + 1) % RING_LEN;
         self.filled = (self.filled + 1).min(RING_LEN);
+        self.total += 1;
+    }
+
+    /// Samples pushed since the last `clear`, including those already overwritten.
+    pub fn total(&self) -> u64 {
+        self.total
     }
 
     pub fn clear(&mut self, sample_rate: u32) {
         self.data.iter_mut().for_each(|x| *x = 0.0);
         self.pos = 0;
         self.filled = 0;
+        self.total = 0;
         self.sample_rate = sample_rate;
     }
 

@@ -1,7 +1,8 @@
 //! User interface: oscilloscope and spectrum analyser in one transparent window.
 
 use crate::audio::{self, Capture, Demo, InputInfo, Ring, SharedRing, DEMO_RATE};
-use crate::dsp::{trigger_start, Spectrum};
+use crate::dsp::{band_level, trigger_start, Spectrum};
+use crate::spectrogram::{self, Spectrogram};
 use crate::theme::{self, Palette};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, ViewportCommand,
@@ -29,12 +30,14 @@ pub struct ScopeApp {
     theme_watch: theme::Watch,
 
     spectrum: Spectrum,
+    spectrogram: Spectrogram,
     scratch: Vec<f32>,
 
     // Anzeige
     show_controls: bool,
     show_scope: bool,
     show_spectrum: bool,
+    show_spectrogram: bool,
     bg_alpha: u8,
     always_on_top: bool,
     decorations: bool,
@@ -50,6 +53,11 @@ pub struct ScopeApp {
     db_range: f32,
     fall_db: f32,
     f_max: f32,
+
+    // Spectrogram
+    heat_span: f32,
+    heat_floor: f32,
+    heat_ceiling: f32,
 }
 
 impl ScopeApp {
@@ -68,10 +76,12 @@ impl ScopeApp {
             ring,
             error: None,
             spectrum: Spectrum::new(4096),
+            spectrogram: Spectrogram::new(4096, 4.0),
             scratch: Vec::new(),
             show_controls: true,
             show_scope: true,
             show_spectrum: true,
+            show_spectrogram: true,
             bg_alpha: alpha.unwrap_or(140),
             always_on_top: false,
             decorations: false,
@@ -83,6 +93,9 @@ impl ScopeApp {
             db_range: 90.0,
             fall_db: 1.2,
             f_max: 20_000.0,
+            heat_span: 4.0,
+            heat_floor: -80.0,
+            heat_ceiling: -10.0,
         };
         if !demo_only {
             // Switch to the first real input by default, if there is one.
@@ -96,6 +109,7 @@ impl ScopeApp {
     fn select(&mut self, src: Source) {
         self.capture = None;
         self.error = None;
+        self.spectrogram.reset();
         match &src {
             Source::Demo => {
                 self.ring.lock().unwrap().clear(DEMO_RATE);
@@ -154,8 +168,8 @@ impl ScopeApp {
                 self.inputs = audio::list_inputs();
             }
             ui.toggle_value(&mut self.freeze, "⏸ Freeze")
-                .on_hover_text("Stop both views to look at the current picture. Click again to continue.");
-            let settings = ui.button("⚙ Settings").on_hover_text("Display, scope and spectrum settings");
+                .on_hover_text("Stop all views to look at the current picture. Click again to continue.");
+            let settings = ui.button("⚙ Settings").on_hover_text("Display, scope, spectrum and spectrogram settings");
             egui::Popup::menu(&settings)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| self.settings(ui));
@@ -174,7 +188,7 @@ impl ScopeApp {
         }
     }
 
-    /// Content of the settings menu, grouped by display, scope and spectrum.
+    /// Content of the settings menu, grouped by view.
     fn settings(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(340.0);
         ui.spacing_mut().slider_width = 170.0;
@@ -190,12 +204,14 @@ impl ScopeApp {
                         .custom_parser(|s| s.trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v * 2.55)),
                 )
             });
-            row(ui, "Views", "Which views are shown. With both, the scope is on top and the spectrum below.", |ui| {
+            row(ui, "Views", "Which views are shown. They are stacked: scope, spectrum, spectrogram.", |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.show_scope, "Scope")
                         .on_hover_text("Oscilloscope: the waveform over time.");
                     ui.checkbox(&mut self.show_spectrum, "Spectrum")
                         .on_hover_text("Spectrum analyser: the level per frequency.");
+                    ui.checkbox(&mut self.show_spectrogram, "Spectrogram")
+                        .on_hover_text("Heat map: how the spectrum changes over time.");
                 })
                 .response
             });
@@ -239,7 +255,7 @@ impl ScopeApp {
 
             section(ui, "Spectrum");
             let mut size = self.spectrum.size();
-            row(ui, "FFT size", "Samples per analysis. Larger sizes resolve frequencies more finely (Hz per bin), but react more slowly.", |ui| {
+            row(ui, "FFT size", "Samples per analysis. Larger sizes resolve frequencies more finely (Hz per bin), but react more slowly. Also used by the spectrogram.", |ui| {
                 ui.horizontal(|ui| {
                     for s in FFT_SIZES {
                         let label = if s >= 1024 { format!("{}k", s / 1024) } else { s.to_string() };
@@ -257,6 +273,17 @@ impl ScopeApp {
             });
             row(ui, "Fall", "How many dB a peak may sink per frame. 0 holds the peaks, higher values make the display livelier.", |ui| {
                 ui.add(egui::Slider::new(&mut self.fall_db, 0.0..=6.0).suffix(" dB"))
+            });
+
+            section(ui, "Spectrogram");
+            row(ui, "Time", "How many seconds of history are shown. Changing it starts a new picture.", |ui| {
+                ui.add(egui::Slider::new(&mut self.heat_span, 2.0..=30.0).step_by(1.0).suffix(" s"))
+            });
+            row(ui, "Floor", "Levels below this stay dark. Lower it to see quieter components, raise it to hide noise.", |ui| {
+                ui.add(egui::Slider::new(&mut self.heat_floor, -120.0..=-50.0).step_by(1.0).suffix(" dB"))
+            });
+            row(ui, "Ceiling", "Level with the hottest colour. Lower it for quiet signals.", |ui| {
+                ui.add(egui::Slider::new(&mut self.heat_ceiling, -40.0..=0.0).step_by(1.0).suffix(" dB"))
             });
         });
 
@@ -281,6 +308,9 @@ impl ScopeApp {
         let need = self.spectrum.size().max(self.scope_len * 3);
         self.ring.lock().unwrap().latest(need, &mut self.scratch);
         self.spectrum.process(&self.scratch, self.fall_db);
+        if self.show_spectrogram {
+            self.spectrogram.update(&self.ring, self.spectrum.size(), self.heat_span);
+        }
     }
 
     // ---------------------------------------------------------------- Zeichnen
@@ -413,18 +443,7 @@ impl ScopeApp {
         for col in 0..width {
             let x0 = rect.left() + col as f32;
             let (f0, f1) = (f_of(x0), f_of(x0 + 1.0));
-            let (b0, b1) = (f0 / df, f1 / df);
-            let db = if b1 - b0 < 1.0 {
-                // Less than one bin per column: interpolate linearly
-                let c = (b0 + b1) / 2.0;
-                let i = (c.floor() as usize).min(bins.len() - 2);
-                let t = c - i as f32;
-                bins[i] * (1.0 - t) + bins[i + 1] * t
-            } else {
-                let lo = (b0.floor() as usize).min(bins.len() - 1);
-                let hi = (b1.ceil() as usize).min(bins.len() - 1);
-                bins[lo..=hi].iter().cloned().fold(f32::MIN, f32::max)
-            };
+            let db = band_level(bins, f0 / df, f1 / df);
             let y = y_of(db);
             if y < rect.bottom() - 0.5 {
                 painter.line_segment(
@@ -472,6 +491,99 @@ impl ScopeApp {
             }
         }
     }
+
+    fn draw_spectrogram(&mut self, painter: &egui::Painter, rect: Rect, hover: Option<Pos2>) {
+        let f_max = Spectrogram::f_max(self.sample_rate());
+        let grid = self.theme.fg(28);
+        let text = self.theme.fg(150);
+        let font = FontId::monospace(10.0);
+        // Header above, frequency axis on the right, time axis below: nothing covers the picture.
+        let plot = Rect::from_min_max(rect.min + egui::vec2(0.0, 20.0), rect.max - egui::vec2(46.0, 16.0));
+        if plot.width() < 20.0 || plot.height() < 20.0 {
+            return;
+        }
+        // Heat colours need a dark ground, also with a light theme.
+        painter.rect_filled(plot, 0.0, Color32::from_black_alpha(self.bg_alpha));
+        self.spectrogram.paint(painter, plot, self.heat_floor, self.heat_ceiling);
+        painter.rect_stroke(plot, 0.0, Stroke::new(1.0, grid), egui::StrokeKind::Outside);
+
+        let ratio = f_max / spectrogram::F_MIN;
+        let mut last_y = f32::INFINITY;
+        for f in [
+            50.0, 100.0, 200.0, 300.0, 500.0, 700.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 7000.0,
+            10_000.0, 15_000.0, 20_000.0,
+        ] {
+            let y = plot.bottom() - plot.height() * (f / spectrogram::F_MIN).ln() / ratio.ln();
+            if f > f_max || last_y - y < 12.0 {
+                continue;
+            }
+            last_y = y;
+            painter.line_segment([Pos2::new(plot.right(), y), Pos2::new(plot.right() + 4.0, y)], Stroke::new(1.0, text));
+            let label = if f >= 1000.0 { format!("{}k", f / 1000.0) } else { format!("{f}") };
+            painter.text(Pos2::new(plot.right() + 7.0, y), Align2::LEFT_CENTER, label, font.clone(), text);
+        }
+
+        let step = [0.5, 1.0, 2.0, 5.0]
+            .into_iter()
+            .find(|s| plot.width() * s / self.heat_span >= 60.0)
+            .unwrap_or(10.0);
+        let mut ago = 0.0;
+        while ago < self.heat_span {
+            let x = plot.right() - plot.width() * ago / self.heat_span;
+            painter.line_segment([Pos2::new(x, plot.bottom()), Pos2::new(x, plot.bottom() + 3.0)], Stroke::new(1.0, text));
+            let label = if ago == 0.0 { "now".to_string() } else { format!("-{ago} s") };
+            painter.text(Pos2::new(x, plot.bottom() + 4.0), Align2::CENTER_TOP, label, font.clone(), text);
+            ago += step;
+        }
+
+        painter.text(
+            rect.left_top() + egui::vec2(6.0, 4.0),
+            Align2::LEFT_TOP,
+            format!("Spectrogram · {:.0} s · FFT {}", self.heat_span, self.spectrum.size()),
+            FontId::monospace(11.0),
+            text,
+        );
+        // Colour key
+        let key = Rect::from_min_size(Pos2::new(plot.right() - 160.0, rect.top() + 6.0), egui::vec2(120.0, 8.0));
+        if key.left() > rect.left() + 260.0 {
+            for i in 0..120 {
+                let x = key.left() + i as f32;
+                painter.rect_filled(
+                    Rect::from_min_size(Pos2::new(x, key.top()), egui::vec2(1.0, key.height())),
+                    0.0,
+                    spectrogram::heat(i as f32 / 119.0),
+                );
+            }
+            let (l, r) = (key.left_center() - egui::vec2(5.0, 0.0), key.right_center() + egui::vec2(5.0, 0.0));
+            painter.text(l, Align2::RIGHT_CENTER, format!("{:.0}", self.heat_floor), font.clone(), text);
+            painter.text(r, Align2::LEFT_CENTER, format!("{:.0} dB", self.heat_ceiling), font, text);
+        }
+
+        if let Some(p) = hover.filter(|p| plot.contains(*p)) {
+            let (x, y) = ((p.x - plot.left()) / plot.width(), (plot.bottom() - p.y) / plot.height());
+            let line = Stroke::new(1.0, Color32::from_white_alpha(70));
+            painter.line_segment([Pos2::new(p.x, plot.top()), Pos2::new(p.x, plot.bottom())], line);
+            painter.line_segment([Pos2::new(plot.left(), p.y), Pos2::new(plot.right(), p.y)], line);
+            let label = format!(
+                "{:.0} Hz · {:.0} dB · -{:.2} s",
+                spectrogram::F_MIN * ratio.powf(y),
+                self.spectrogram.level_at(x, y),
+                (1.0 - x) * self.heat_span
+            );
+            let dx = if x > 0.7 { -8.0 } else { 8.0 };
+            let dy = if y > 0.85 { 8.0 } else { -8.0 };
+            let anchor = match (x > 0.7, y > 0.85) {
+                (false, false) => Align2::LEFT_BOTTOM,
+                (false, true) => Align2::LEFT_TOP,
+                (true, false) => Align2::RIGHT_BOTTOM,
+                (true, true) => Align2::RIGHT_TOP,
+            };
+            let galley = painter.layout_no_wrap(label, FontId::monospace(11.0), Color32::WHITE);
+            let at = anchor.anchor_size(p + egui::vec2(dx, dy), galley.size());
+            painter.rect_filled(at.expand(3.0), 3.0, Color32::from_black_alpha(190));
+            painter.galley(at.min, galley, Color32::WHITE);
+        }
+    }
 }
 
 impl eframe::App for ScopeApp {
@@ -508,17 +620,28 @@ impl eframe::App for ScopeApp {
         }
         let painter = ui.painter_at(avail);
         let gap = 6.0;
-        match (self.show_scope, self.show_spectrum) {
-            (true, true) => {
-                let h = (avail.height() - gap) * 0.36;
-                let scope = Rect::from_min_size(avail.min, egui::vec2(avail.width(), h));
-                let spec = Rect::from_min_max(Pos2::new(avail.left(), scope.bottom() + gap), avail.max);
-                self.draw_scope(&painter, scope);
-                self.draw_spectrum(&painter, spec, resp.hover_pos());
+        // The visible views share the height by weight, from top to bottom.
+        let (scope_w, spectrum_w, spectrogram_w) = (0.36, 0.64, 0.9);
+        let views = [
+            (self.show_scope, scope_w),
+            (self.show_spectrum, spectrum_w),
+            (self.show_spectrogram, spectrogram_w),
+        ];
+        let shown = views.iter().filter(|v| v.0).count();
+        let weights: f32 = views.iter().filter(|v| v.0).map(|v| v.1).sum();
+        let height = avail.height() - gap * shown.saturating_sub(1) as f32;
+        let mut top = avail.top();
+        for (i, (_, weight)) in views.iter().enumerate().filter(|(_, v)| v.0) {
+            let rect = Rect::from_min_size(
+                Pos2::new(avail.left(), top),
+                egui::vec2(avail.width(), height * weight / weights),
+            );
+            top = rect.bottom() + gap;
+            match i {
+                0 => self.draw_scope(&painter, rect),
+                1 => self.draw_spectrum(&painter, rect, resp.hover_pos()),
+                _ => self.draw_spectrogram(&painter, rect, resp.hover_pos()),
             }
-            (true, false) => self.draw_scope(&painter, avail),
-            (false, true) => self.draw_spectrum(&painter, avail, resp.hover_pos()),
-            _ => {}
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }

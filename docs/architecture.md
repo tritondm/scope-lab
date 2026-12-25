@@ -1,9 +1,9 @@
 # Architecture
 
-scope-lab has one window and four small modules. Audio flows one way:
+scope-lab has one window and five small modules. Audio flows one way:
 
 ```
- input device ──(cpal callback)──► Ring buffer ──► app (every frame) ──► scope / spectrum
+ input device ──(cpal callback)──► Ring buffer ──► app (every frame) ──► scope / spectrum / spectrogram
  demo signal ───────────────────►     ▲
                                       └── mono samples, newest at the end
 ```
@@ -14,6 +14,7 @@ scope-lab has one window and four small modules. Audio flows one way:
 |---|---|
 | `src/audio.rs` | Lists devices (`list_inputs`), opens one (`open_input`), converts any sample format to `f32`, mixes all channels to mono and pushes into the `Ring`. Also holds the `Demo` signal. |
 | `src/dsp.rs` | `Spectrum` (Hann window, real FFT, dBFS magnitude, per-bin smoothing, parabolic peak) and `trigger_start` for the scope. No I/O, fully unit-tested. |
+| `src/spectrogram.rs` | `Spectrogram`: history of levels (circular, 1024 columns by 512 log-frequency rows), heat colours and the texture it is drawn from. |
 | `src/theme.rs` | `Palette` parsed from Omarchy's `colors.toml`, and `Watch`, a `notify` watcher on `~/.local/state/omarchy/current` that flags theme switches. |
 | `src/app.rs` | The egui application: controls, drawing of scope and spectrum, window behaviour. |
 | `src/main.rs` | Command line (`--demo`, `--alpha`, `--list`, `--probe`) and window setup. |
@@ -28,6 +29,8 @@ scope-lab has one window and four small modules. Audio flows one way:
   much higher rates.
 - **dBFS scaling.** Magnitudes are `|X[k]| * 2 / sum(window)`, so a full-scale sine reads 0 dB regardless of FFT size.
 - **Smoothing.** Bars rise instantly and fall by at most `fall_db` per frame.
+- **Spectrogram timing.** A column every `span * rate / 1024` samples, counted with `Ring::total`, not one per
+  frame. After a pause (freeze, hidden view) it continues with what the ring still holds, so the gap is not shown.
 - **Scope trigger.** A rising edge through the level, armed only after the signal has been below
   `level - hysteresis`, so noise cannot cause jitter. With no edge the scope starts at sample 0.
 - **Drawing area.** The bar may grow wider than a very narrow window, so the plot area is clamped to the window

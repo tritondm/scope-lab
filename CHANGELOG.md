@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Spectrogram: a scrolling heat map of the spectrum over time (2 to 30 s, logarithmic 20 Hz to 20 kHz), with
+  adjustable floor and ceiling and a readout of frequency, level and time under the mouse.
 - Tidier controls: the bar keeps only source, rescan, Freeze and a ⚙ Settings menu; all other settings are
   grouped there (Display, Scope, Spectrum) with a description on hover.
 

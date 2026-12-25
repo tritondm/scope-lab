@@ -80,6 +80,21 @@ impl Spectrum {
     }
 }
 
+/// Level of a frequency band given by its edges in (fractional) bins: the loudest
+/// bin in it, or interpolated if the band is narrower than one bin.
+pub fn band_level(bins: &[f32], b0: f32, b1: f32) -> f32 {
+    if b1 - b0 < 1.0 {
+        let c = (b0 + b1) / 2.0;
+        let i = (c.floor() as usize).min(bins.len() - 2);
+        let t = (c - i as f32).min(1.0);
+        bins[i] * (1.0 - t) + bins[i + 1] * t
+    } else {
+        let lo = (b0.floor() as usize).min(bins.len() - 1);
+        let hi = (b1.ceil() as usize).min(bins.len() - 1);
+        bins[lo..=hi].iter().cloned().fold(f32::MIN, f32::max)
+    }
+}
+
 /// Finds the scope's start point: a rising edge through `level`;
 /// before it the signal must have dropped below `level - hysteresis`
 /// (against noise). Returns 0 if there is no edge.

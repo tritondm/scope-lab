@@ -1,6 +1,7 @@
 mod app;
 mod audio;
 mod dsp;
+mod spectrogram;
 mod theme;
 
 use eframe::egui;
@@ -26,7 +27,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("scope-lab")
             .with_app_id("scope-lab")
-            .with_inner_size([1000.0, 620.0])
+            .with_inner_size([1000.0, 860.0])
             .with_transparent(true)
             .with_decorations(false),
         ..Default::default()

@@ -1,10 +1,10 @@
 # scope-lab
 
-An oscilloscope and spectrum analyser in one transparent window, written in Rust with `egui`.
+An oscilloscope, spectrum analyser and spectrogram in one transparent window, written in Rust with `egui`.
 Pick the source: a real input (for example a USB mixer), the monitor of an output
 (whatever the computer is playing), or a built-in demo signal.
 
-![scope-lab showing the demo signal: a sawtooth on the scope and its harmonics in the spectrum](docs/screenshot.png)
+![scope-lab showing the demo signal: a sawtooth on the scope, its harmonics in the spectrum, and the filter opening and closing in the spectrogram heat map](docs/screenshot.png)
 
 The window follows the active [Omarchy](https://omarchy.org) theme live (colours are read from
 `~/.local/state/omarchy/current/theme/colors.toml`). Without Omarchy it uses a dark fallback palette.
@@ -40,17 +40,18 @@ scope-lab --probe pipewire:input_default   # listen for 1.5 s and print level an
 ## Controls
 
 The bar at the top holds the source, a rescan button, **Freeze** and **⚙ Settings**. Everything else is in the
-settings menu, grouped into Display, Scope and Spectrum; hovering a setting explains what it does.
+settings menu, grouped into Display, Scope, Spectrum and Spectrogram; hovering a setting explains what it does.
 
-![The settings menu of scope-lab: Display, Scope and Spectrum settings in one drop-down](docs/settings.png)
+![The settings menu of scope-lab: Display, Scope, Spectrum and Spectrogram settings in one drop-down](docs/settings.png)
 
 | What | Where |
 |---|---|
 | Source | Drop-down in the bar ("Input: …" or "Monitor: …"), 🔄 rescans the devices |
-| Freeze | "⏸ Freeze" in the bar stops both views |
+| Freeze | "⏸ Freeze" in the bar stops all views |
 | Display | Settings → background opacity (0 % = fully transparent), which views to show, title bar, always on top |
 | Scope | Settings → length (time window), gain, trigger on/off and level |
 | Spectrum | Settings → FFT size, dB range, fall rate (smoothing); hovering the spectrum shows frequency and level |
+| Spectrogram | Settings → time span, floor and ceiling of the heat colours; hovering shows frequency, level and time |
 | Hide the bar | **H** |
 
 Without the title bar, drag the window by the graph area.
@@ -75,6 +76,7 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 
 - `src/audio.rs`: device list, input stream (cpal, PipeWire host), ring buffer, demo signal
 - `src/dsp.rs`: FFT spectrum (Hann window, dBFS, smoothing) and scope trigger, with tests
+- `src/spectrogram.rs`: scrolling heat map of the spectrum over time, with tests
 - `src/theme.rs`: Omarchy palette and a watcher that notices theme switches
 - `src/app.rs`: user interface and drawing
 - Design notes: [docs/architecture.md](docs/architecture.md); changes: [CHANGELOG.md](CHANGELOG.md)
