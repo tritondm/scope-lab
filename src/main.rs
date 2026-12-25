@@ -34,6 +34,35 @@ fn allow_transparency(options: &mut eframe::NativeOptions) {
     }
 }
 
+/// Behind the drawing lies a surface that Windows starts out white, which would show through.
+/// Black drawn by GDI has alpha 0 there, so a black class brush makes it transparent, also
+/// after resizing.
+#[cfg(windows)]
+fn clear_window_surface(cc: &eframe::CreationContext<'_>) {
+    use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetClassLongPtrW(window: isize, index: i32, value: isize) -> usize;
+        fn RedrawWindow(window: isize, rect: *const u8, region: isize, flags: u32) -> i32;
+    }
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetStockObject(index: i32) -> isize;
+    }
+    const GCLP_HBRBACKGROUND: i32 = -10;
+    const BLACK_BRUSH: i32 = 4;
+    const RDW_INVALIDATE_ERASE_NOW: u32 = 0x0001 | 0x0004 | 0x0200;
+    let Ok(handle) = cc.window_handle() else { return };
+    if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+        let window = handle.hwnd.get();
+        // The handle is valid while `cc` lives, and stock objects never need freeing.
+        unsafe {
+            SetClassLongPtrW(window, GCLP_HBRBACKGROUND, GetStockObject(BLACK_BRUSH));
+            RedrawWindow(window, std::ptr::null(), 0, RDW_INVALIDATE_ERASE_NOW);
+        }
+    }
+}
+
 fn main() -> eframe::Result {
     #[cfg(windows)]
     attach_console();
@@ -68,7 +97,11 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "scope-lab",
         options,
-        Box::new(move |cc| Ok(Box::new(app::ScopeApp::new(demo_only, alpha, cc.egui_ctx.clone())))),
+        Box::new(move |cc| {
+            #[cfg(windows)]
+            clear_window_surface(cc);
+            Ok(Box::new(app::ScopeApp::new(demo_only, alpha, cc.egui_ctx.clone())))
+        }),
     )
 }
 

@@ -4,6 +4,8 @@
 
 - Levels: peak with a 2 s hold, RMS and clip lights for left and right.
 - Stereo: vectorscope with automatic zoom, and phase correlation.
+- Runs on Windows (WASAPI), including output monitors.
+- Widgets keep the palette when the system uses the opposite light or dark mode.
 - Audio is captured in stereo. Devices with more than two channels get a menu to pick a pair of channels.
 
 ## 0.2.0 - 2026-12-25
