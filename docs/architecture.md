@@ -1,20 +1,21 @@
 # Architecture
 
-scope-lab has one window and five small modules. Audio flows one way:
+scope-lab has one window and six small modules. Audio flows one way:
 
 ```
- input device ──(cpal callback)──► Ring buffer ──► app (every frame) ──► scope / spectrum / spectrogram
+ input device ──(cpal callback)──► Ring buffer ──► app (every frame) ──► scope / spectrum / spectrogram / meters
  demo signal ───────────────────►     ▲
-                                      └── mono samples, newest at the end
+                                      └── left/right frames, newest at the end
 ```
 
 ## Modules
 
 | File | Responsibility |
 |---|---|
-| `src/audio.rs` | Lists devices (`list_inputs`), opens one (`open_input`), converts any sample format to `f32`, mixes all channels to mono and pushes into the `Ring`. Also holds the `Demo` signal. |
+| `src/audio.rs` | Lists devices (`list_inputs`), opens one (`open_input`), converts any sample format to `f32`, reduces the channels to left and right (`to_stereo`) and pushes into the `Ring`. Also holds the `Demo` signal. |
 | `src/dsp.rs` | `Spectrum` (Hann window, real FFT, dBFS magnitude, per-bin smoothing, parabolic peak) and `trigger_start` for the scope. No I/O, fully unit-tested. |
 | `src/spectrogram.rs` | `Spectrogram`: history of levels (circular, 1024 columns by 512 log-frequency rows), heat colours and the texture it is drawn from. |
+| `src/meter.rs` | `Meter`: peak, hold, RMS, clipping and correlation per frame of audio, timed in samples. |
 | `src/theme.rs` | `Palette` parsed from Omarchy's `colors.toml`, and `Watch`, a `notify` watcher on `~/.local/state/omarchy/current` that flags theme switches. |
 | `src/app.rs` | The egui application: controls, drawing of scope and spectrum, window behaviour. |
 | `src/main.rs` | Command line (`--demo`, `--alpha`, `--list`, `--probe`) and window setup. |
@@ -42,5 +43,5 @@ scope-lab has one window and five small modules. Audio flows one way:
 
 ## Adding a source type
 
-Everything downstream only sees `Ring`. A new source (file playback, network, ...) needs to push mono `f32`
-samples into the `SharedRing` and set the ring's sample rate with `Ring::clear(sample_rate)`.
+Everything downstream only sees `Ring`. A new source (file playback, network, ...) needs to push left/right `f32`
+frames into the `SharedRing` and set the ring's sample rate with `Ring::clear(sample_rate)`.

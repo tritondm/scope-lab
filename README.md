@@ -62,6 +62,9 @@ settings menu, grouped into Display, Scope, Spectrum and Spectrogram; hovering a
 | Scope | Settings → length (time window), gain, trigger on/off and level |
 | Spectrum | Settings → FFT size, dB range, fall rate (smoothing); hovering the spectrum shows frequency and level |
 | Spectrogram | Settings → time span, floor and ceiling of the heat colours; hovering shows frequency, level and time |
+| Stereo | Vectorscope (mono is a vertical line, it zooms to the signal) and phase correlation; below 0 the sound gets thin or vanishes in mono |
+| Levels | Peak (2 s hold) and RMS for left and right; clip lights stay on until you click the meter |
+| Channels | Drop-down next to the source, for devices with more than two channels: all, or one pair |
 | Hide the bar | **H** |
 
 Without the title bar, drag the window by the graph area.
@@ -87,6 +90,7 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 - `src/audio.rs`: device list, input stream (cpal, PipeWire host), ring buffer, demo signal
 - `src/dsp.rs`: FFT spectrum (Hann window, dBFS, smoothing) and scope trigger, with tests
 - `src/spectrogram.rs`: scrolling heat map of the spectrum over time, with tests
+- `src/meter.rs`: peak, RMS, clipping and phase correlation, with tests
 - `src/theme.rs`: Omarchy palette and a watcher that notices theme switches
 - `src/app.rs`: user interface and drawing
 - Design notes: [docs/architecture.md](docs/architecture.md); changes: [CHANGELOG.md](CHANGELOG.md)
@@ -94,7 +98,8 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 
 ## Known limits
 
-- All channels are mixed down to mono; there is no stereo or correlation view.
+- Scope, spectrum and spectrogram show the mono mix of left and right.
+- The peak level is the sample peak, not the true peak between samples.
 - The audio callback briefly locks the ring buffer (mutex); that is enough for this use.
 - Switching sources can make cpal print "Device disconnected" in the terminal. It is harmless.
 - Slow voltages (LFOs, envelopes) do not show up on an audio input, because it blocks DC.

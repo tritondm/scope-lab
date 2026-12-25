@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Levels: peak with a 2 s hold, RMS and clip lights for left and right.
+- Stereo: vectorscope with automatic zoom, and phase correlation.
+- Audio is captured in stereo. Devices with more than two channels get a menu to pick a pair of channels.
+
 ## 0.2.0 - 2026-12-25
 
 - Spectrogram: a scrolling heat map of the spectrum over time (2 to 30 s, logarithmic 20 Hz to 20 kHz), with

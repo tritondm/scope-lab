@@ -6,41 +6,49 @@ use std::sync::{Arc, Mutex};
 
 pub const RING_LEN: usize = 1 << 16;
 
-/// Ring buffer holding the most recently heard mono samples.
+/// Ring buffer holding the most recently heard samples as left/right frames.
 pub struct Ring {
-    data: Vec<f32>,
+    data: Vec<[f32; 2]>,
     pos: usize,
     filled: usize,
     total: u64,
     pub sample_rate: u32,
+    /// Which pair of input channels is heard (0 = channels 1 and 2), or all of them.
+    pub pair: Option<usize>,
 }
 
 impl Ring {
     pub fn new(sample_rate: u32) -> Self {
-        Self { data: vec![0.0; RING_LEN], pos: 0, filled: 0, total: 0, sample_rate }
+        Self { data: vec![[0.0; 2]; RING_LEN], pos: 0, filled: 0, total: 0, sample_rate, pair: None }
     }
 
+    /// Adds a mono sample.
+    #[cfg(test)]
     pub fn push(&mut self, s: f32) {
-        self.data[self.pos] = s;
+        self.push_frame([s, s]);
+    }
+
+    pub fn push_frame(&mut self, frame: [f32; 2]) {
+        self.data[self.pos] = frame;
         self.pos = (self.pos + 1) % RING_LEN;
         self.filled = (self.filled + 1).min(RING_LEN);
         self.total += 1;
     }
 
-    /// Samples pushed since the last `clear`, including those already overwritten.
+    /// Frames pushed since the last `clear`, including those already overwritten.
     pub fn total(&self) -> u64 {
         self.total
     }
 
     pub fn clear(&mut self, sample_rate: u32) {
-        self.data.iter_mut().for_each(|x| *x = 0.0);
+        self.data.iter_mut().for_each(|x| *x = [0.0; 2]);
         self.pos = 0;
         self.filled = 0;
         self.total = 0;
         self.sample_rate = sample_rate;
     }
 
-    /// Copies the last `n` samples (oldest first) into `out`. Missing
+    /// Copies the last `n` samples (oldest first, mono mix) into `out`. Missing
     /// samples at the start are padded with silence.
     pub fn latest(&self, n: usize, out: &mut Vec<f32>) {
         out.clear();
@@ -49,8 +57,17 @@ impl Ring {
         out.resize(n - have, 0.0);
         let start = (self.pos + RING_LEN - have) % RING_LEN;
         for i in 0..have {
-            out.push(self.data[(start + i) % RING_LEN]);
+            let [l, r] = self.data[(start + i) % RING_LEN];
+            out.push((l + r) / 2.0);
         }
+    }
+
+    /// Copies the last `n` frames (oldest first) into `out`, fewer if there are not as many.
+    pub fn latest_frames(&self, n: usize, out: &mut Vec<[f32; 2]>) {
+        out.clear();
+        let have = n.min(self.filled);
+        let start = (self.pos + RING_LEN - have) % RING_LEN;
+        out.extend((0..have).map(|i| self.data[(start + i) % RING_LEN]));
     }
 }
 
@@ -166,9 +183,8 @@ where
             move |data: &[T], _: &_| {
                 let Ok(mut ring) = ring.lock() else { return };
                 for frame in data.chunks(ch) {
-                    // mono mix of all channels
-                    let sum: f32 = frame.iter().map(|s| s.to_sample::<f32>()).sum();
-                    ring.push(sum / frame.len() as f32);
+                    let stereo = to_stereo(frame.len(), ring.pair, |i| frame[i].to_sample::<f32>());
+                    ring.push_frame(stereo);
                 }
             },
             |e| eprintln!("Audio error: {e}"),
@@ -177,8 +193,23 @@ where
         .map_err(|e| format!("Could not build the stream: {e}"))
 }
 
+/// Left and right from a frame of `channels` samples: the chosen pair, or without a
+/// choice the mean of the odd-numbered channels (left) and of the even-numbered (right).
+fn to_stereo(channels: usize, pair: Option<usize>, sample: impl Fn(usize) -> f32) -> [f32; 2] {
+    match pair {
+        _ if channels == 1 => [sample(0); 2],
+        // A last channel without a partner is heard on both sides.
+        Some(p) if 2 * p < channels => [sample(2 * p), sample((2 * p + 1).min(channels - 1))],
+        _ => [0, 1].map(|side| {
+            let count = (channels - side).div_ceil(2);
+            (side..channels).step_by(2).map(&sample).sum::<f32>() / count as f32
+        }),
+    }
+}
+
 /// Test signal: a 110 Hz sawtooth built from harmonics whose cutoff slowly
-/// opens and closes. The spectrum shows the harmonics coming and going.
+/// opens and closes. The spectrum shows the harmonics coming and going. The stereo
+/// width changes too; it only sits in the difference, so the mono mix stays clean.
 pub struct Demo {
     phase: f32,
     t: f32,
@@ -213,6 +244,15 @@ impl Demo {
         self.table.iter_mut().for_each(|x| *x = *x / peak * 0.8);
     }
 
+    /// The wave at `phase` (0..1), interpolated.
+    fn read(&self, phase: f32) -> f32 {
+        let pos = phase * TABLE_LEN as f32;
+        let i0 = pos as usize % TABLE_LEN;
+        let i1 = (i0 + 1) % TABLE_LEN;
+        let frac = pos - pos.floor();
+        self.table[i0] * (1.0 - frac) + self.table[i1] * frac
+    }
+
     /// Erzeugt so viele Samples, wie seit dem letzten Aufruf vergangen sind.
     pub fn advance(&mut self, dt: f32, ring: &SharedRing) {
         self.t += dt;
@@ -222,14 +262,41 @@ impl Demo {
         let n = want.floor() as usize;
         self.carry = want - n as f32;
         let step = DEMO_F0 / DEMO_RATE as f32;
+        let width = 0.1 * (1.0 - (self.t * 0.9).cos());
         let mut ring = ring.lock().unwrap();
         for _ in 0..n {
-            let pos = self.phase * TABLE_LEN as f32;
-            let i0 = pos as usize % TABLE_LEN;
-            let i1 = (i0 + 1) % TABLE_LEN;
-            let frac = pos - pos.floor();
-            ring.push(self.table[i0] * (1.0 - frac) + self.table[i1] * frac);
+            let mid = self.read(self.phase);
+            let side = width * self.read((self.phase + 0.25).fract());
+            ring.push_frame([mid + side, mid - side]);
             self.phase = (self.phase + step).fract();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_channels() {
+        let four = |i: usize| [1.0, 2.0, 3.0, 6.0][i];
+        assert_eq!(to_stereo(4, None, four), [2.0, 4.0]);
+        assert_eq!(to_stereo(4, Some(1), four), [3.0, 6.0]);
+        // A pair the device does not have falls back to all channels.
+        assert_eq!(to_stereo(4, Some(2), four), [2.0, 4.0]);
+        assert_eq!(to_stereo(1, None, four), [1.0, 1.0]);
+        assert_eq!(to_stereo(3, Some(1), four), [3.0, 3.0]);
+    }
+
+    #[test]
+    fn ring_keeps_sides_apart_and_mixes_to_mono() {
+        let mut ring = Ring::new(48_000);
+        ring.push_frame([1.0, 0.0]);
+        ring.push_frame([0.5, -0.5]);
+        let (mut mono, mut frames) = (Vec::new(), Vec::new());
+        ring.latest(3, &mut mono);
+        ring.latest_frames(3, &mut frames);
+        assert_eq!(mono, [0.0, 0.5, 0.0]);
+        assert_eq!(frames, [[1.0, 0.0], [0.5, -0.5]]);
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::audio::{self, Capture, Demo, InputInfo, Ring, SharedRing, DEMO_RATE};
 use crate::dsp::{band_level, trigger_start, Spectrum};
+use crate::meter::{self, Meter};
 use crate::spectrogram::{self, Spectrogram};
 use crate::theme::{self, Palette};
 use eframe::egui::{
@@ -12,6 +13,8 @@ use std::time::Duration;
 
 const FFT_SIZES: [usize; 5] = [1024, 2048, 4096, 8192, 16384];
 const F_MIN: f32 = 20.0;
+/// Frames drawn as dots in the stereo picture (43 ms at 48 kHz).
+const STEREO_DOTS: usize = 2048;
 
 #[derive(Clone, PartialEq)]
 enum Source {
@@ -31,6 +34,11 @@ pub struct ScopeApp {
 
     spectrum: Spectrum,
     spectrogram: Spectrogram,
+    meter: Meter,
+    /// Position in the stream up to which the meter has read.
+    meter_pos: u64,
+    frames: Vec<[f32; 2]>,
+    dots: Vec<[f32; 2]>,
     scratch: Vec<f32>,
 
     // Anzeige
@@ -38,6 +46,8 @@ pub struct ScopeApp {
     show_scope: bool,
     show_spectrum: bool,
     show_spectrogram: bool,
+    show_stereo: bool,
+    show_levels: bool,
     bg_alpha: u8,
     always_on_top: bool,
     decorations: bool,
@@ -77,11 +87,17 @@ impl ScopeApp {
             error: None,
             spectrum: Spectrum::new(4096),
             spectrogram: Spectrogram::new(4096, 4.0),
+            meter: Meter::default(),
+            meter_pos: 0,
+            frames: Vec::new(),
+            dots: Vec::new(),
             scratch: Vec::new(),
             show_controls: true,
             show_scope: true,
             show_spectrum: true,
             show_spectrogram: true,
+            show_stereo: true,
+            show_levels: true,
             bg_alpha: alpha.unwrap_or(140),
             always_on_top: false,
             decorations: false,
@@ -109,7 +125,8 @@ impl ScopeApp {
     fn select(&mut self, src: Source) {
         self.capture = None;
         self.error = None;
-        self.spectrogram.reset();
+        self.ring.lock().unwrap().pair = None;
+        self.restart_views();
         match &src {
             Source::Demo => {
                 self.ring.lock().unwrap().clear(DEMO_RATE);
@@ -123,6 +140,42 @@ impl ScopeApp {
             },
         }
         self.source = src;
+    }
+
+    /// Drops what was measured so far, because a different signal follows.
+    fn restart_views(&mut self) {
+        self.spectrogram.reset();
+        self.meter = Meter::default();
+        self.dots.clear();
+    }
+
+    /// Choice of the channel pair, for devices with more than two channels.
+    fn channel_choice(&mut self, ui: &mut egui::Ui) {
+        let Some(channels) = self.capture.as_ref().map(|c| c.channels as usize).filter(|c| *c > 2) else { return };
+        let label = |pair: Option<usize>| match pair {
+            None => "All channels".to_string(),
+            Some(p) if 2 * p + 2 > channels => format!("Channel {}", 2 * p + 1),
+            Some(p) => format!("Channels {}+{}", 2 * p + 1, 2 * p + 2),
+        };
+        let current = self.ring.lock().unwrap().pair;
+        let mut pair = current;
+        egui::ComboBox::from_id_salt("channels")
+            .width(120.0)
+            .selected_text(label(current))
+            .show_ui(ui, |ui| {
+                for p in std::iter::once(None).chain((0..channels.div_ceil(2)).map(Some)) {
+                    ui.selectable_value(&mut pair, p, label(p));
+                }
+            })
+            .response
+            .on_hover_text(
+                "Channels to analyse, as left and right. \"All channels\" averages the odd \
+                 numbers to the left and the even numbers to the right.",
+            );
+        if pair != current {
+            self.ring.lock().unwrap().pair = pair;
+            self.restart_views();
+        }
     }
 
     fn source_label(&self) -> String {
@@ -164,6 +217,7 @@ impl ScopeApp {
                     "Audio source to analyse. \"Input\" is a microphone or line in, \
                      \"Monitor\" is what the computer is playing.",
                 );
+            self.channel_choice(ui);
             if ui.button("🔄").on_hover_text("Rescan audio devices").clicked() {
                 self.inputs = audio::list_inputs();
             }
@@ -204,7 +258,7 @@ impl ScopeApp {
                         .custom_parser(|s| s.trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v * 2.55)),
                 )
             });
-            row(ui, "Views", "Which views are shown. They are stacked: scope, spectrum, spectrogram.", |ui| {
+            row(ui, "Views", "Which views are shown. Scope, spectrum and spectrogram are stacked, stereo and levels sit on the right.", |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.show_scope, "Scope")
                         .on_hover_text("Oscilloscope: the waveform over time.");
@@ -212,6 +266,15 @@ impl ScopeApp {
                         .on_hover_text("Spectrum analyser: the level per frequency.");
                     ui.checkbox(&mut self.show_spectrogram, "Spectrogram")
                         .on_hover_text("Heat map: how the spectrum changes over time.");
+                })
+                .response
+            });
+            row(ui, "", "Meters on the right. They need a stereo signal to tell left from right.", |ui| {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.show_stereo, "Stereo")
+                        .on_hover_text("Stereo picture and phase correlation: how wide the sound is and whether it survives in mono.");
+                    ui.checkbox(&mut self.show_levels, "Levels")
+                        .on_hover_text("Peak and RMS level of left and right. Click the meter to clear the clip lights.");
                 })
                 .response
             });
@@ -308,6 +371,17 @@ impl ScopeApp {
         let need = self.spectrum.size().max(self.scope_len * 3);
         self.ring.lock().unwrap().latest(need, &mut self.scratch);
         self.spectrum.process(&self.scratch, self.fall_db);
+        {
+            let ring = self.ring.lock().unwrap();
+            let total = ring.total();
+            if total < self.meter_pos {
+                self.meter_pos = 0; // the ring was cleared
+            }
+            ring.latest_frames((total - self.meter_pos) as usize, &mut self.frames);
+            self.meter_pos = total;
+            ring.latest_frames(STEREO_DOTS, &mut self.dots);
+        }
+        self.meter.process(&self.frames, self.sample_rate());
         if self.show_spectrogram {
             self.spectrogram.update(&self.ring, self.spectrum.size(), self.heat_span);
         }
@@ -584,6 +658,114 @@ impl ScopeApp {
             painter.galley(at.min, galley, Color32::WHITE);
         }
     }
+
+    fn draw_stereo(&self, painter: &egui::Painter, rect: Rect) {
+        let grid = self.theme.fg(28);
+        let text = self.theme.fg(150);
+        let small = FontId::monospace(10.0);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, grid), egui::StrokeKind::Inside);
+        painter.text(rect.left_top() + egui::vec2(6.0, 4.0), Align2::LEFT_TOP, "Stereo", FontId::monospace(11.0), text);
+
+        // Diamond with full-scale left and right on its upper edges, correlation bar below.
+        let area = Rect::from_min_max(rect.min + egui::vec2(8.0, 20.0), rect.max - egui::vec2(8.0, 42.0));
+        let half = area.width().min(area.height()) / 2.0;
+        if half < 10.0 {
+            return;
+        }
+        let c = area.center();
+        let at = |x: f32, y: f32| c + egui::vec2(x, -y) * half;
+        let corners = [at(0.0, 1.0), at(1.0, 0.0), at(0.0, -1.0), at(-1.0, 0.0)];
+        painter.add(Shape::closed_line(corners.to_vec(), Stroke::new(1.0, self.theme.fg(50))));
+        painter.line_segment([corners[0], corners[2]], Stroke::new(1.0, grid));
+        painter.line_segment([corners[1], corners[3]], Stroke::new(1.0, grid));
+        for (x, label) in [(-0.62, "L"), (0.62, "R")] {
+            painter.text(at(x, 0.62), Align2::CENTER_CENTER, label, small.clone(), text);
+        }
+        let zoom = self.meter.zoom();
+        let color = self.theme.accent;
+        let mut mesh = egui::Mesh::default();
+        for (i, frame) in self.dots.iter().enumerate() {
+            let (x, y) = meter::stereo_point(*frame);
+            // Older dots fade out.
+            let alpha = 30 + 190 * i / STEREO_DOTS;
+            mesh.add_colored_rect(
+                Rect::from_center_size(at(x * zoom, y * zoom), egui::Vec2::splat(1.6)),
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha as u8),
+            );
+        }
+        painter.with_clip_rect(area).add(mesh);
+
+        let bar = Rect::from_min_max(
+            Pos2::new(rect.left() + 10.0, rect.bottom() - 22.0),
+            Pos2::new(rect.right() - 10.0, rect.bottom() - 16.0),
+        );
+        painter.rect_filled(bar, 0.0, grid);
+        let corr = self.meter.correlation();
+        if let Some(v) = corr {
+            let x = bar.center().x + v * bar.width() / 2.0;
+            let color = if v < 0.0 { self.theme.red } else { self.theme.secondary };
+            painter.rect_filled(Rect::from_two_pos(Pos2::new(bar.center().x, bar.top()), Pos2::new(x, bar.bottom())), 0.0, color);
+        }
+        let label = corr.map_or("Correlation –".to_string(), |v| format!("Correlation {v:+.2}"));
+        painter.text(Pos2::new(bar.center().x, bar.top() - 3.0), Align2::CENTER_BOTTOM, label, small.clone(), text);
+        for (x, anchor, label) in
+            [(bar.left(), Align2::LEFT_TOP, "-1"), (bar.center().x, Align2::CENTER_TOP, "0"), (bar.right(), Align2::RIGHT_TOP, "+1")]
+        {
+            painter.text(Pos2::new(x, bar.bottom() + 1.0), anchor, label, small.clone(), text);
+        }
+    }
+
+    fn draw_levels(&self, painter: &egui::Painter, rect: Rect) {
+        let grid = self.theme.fg(28);
+        let text = self.theme.fg(150);
+        let small = FontId::monospace(10.0);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, grid), egui::StrokeKind::Inside);
+        painter.text(rect.left_top() + egui::vec2(6.0, 4.0), Align2::LEFT_TOP, "Levels · dBFS", FontId::monospace(11.0), text);
+
+        let area = Rect::from_min_max(rect.min + egui::vec2(32.0, 30.0), rect.max - egui::vec2(8.0, 48.0));
+        if area.height() < 30.0 || area.width() < 30.0 {
+            return;
+        }
+        let y_of = |db: f32| area.bottom() - area.height() * (1.0 - db / meter::DB_MIN).clamp(0.0, 1.0);
+        for db in [0.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0, -60.0] {
+            let y = y_of(db);
+            painter.line_segment([Pos2::new(area.left(), y), Pos2::new(area.right(), y)], Stroke::new(1.0, grid));
+            painter.text(Pos2::new(area.left() - 4.0, y), Align2::RIGHT_CENTER, format!("{db:.0}"), small.clone(), text);
+        }
+        let gap = 8.0;
+        let width = ((area.width() - gap) / 2.0).min(60.0);
+        let left = area.center().x - width - gap / 2.0;
+        let c = self.theme.secondary;
+        let number = |db: f32| if db < -99.0 { "-inf".to_string() } else { format!("{db:.1}") };
+        for (i, (ch, name)) in self.meter.channels.iter().zip(["L", "R"]).enumerate() {
+            let x = left + i as f32 * (width + gap);
+            let column = |top: f32, bottom: f32| Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + width, bottom));
+            painter.rect_filled(column(area.top(), area.bottom()), 0.0, self.theme.fg(14));
+            // Peak pale, RMS solid, hold as a line.
+            painter.rect_filled(
+                column(y_of(ch.peak_db()), area.bottom()),
+                0.0,
+                Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 90),
+            );
+            painter.rect_filled(column(y_of(ch.rms_db()), area.bottom()), 0.0, c);
+            if ch.hold_db() > meter::DB_MIN {
+                let y = y_of(ch.hold_db());
+                let color = if ch.hold_db() > -1.0 { self.theme.red } else { self.theme.foreground };
+                painter.line_segment([Pos2::new(x, y), Pos2::new(x + width, y)], Stroke::new(2.0, color));
+            }
+            let clip = column(area.top() - 8.0, area.top() - 3.0);
+            painter.rect_filled(clip, 0.0, if ch.clipped { self.theme.red } else { self.theme.fg(28) });
+            let mid = x + width / 2.0;
+            for (row, label) in [name.to_string(), number(ch.hold_db()), number(ch.rms_db())].into_iter().enumerate() {
+                let y = area.bottom() + 6.0 + 13.0 * row as f32;
+                painter.text(Pos2::new(mid, y), Align2::CENTER_TOP, label, small.clone(), text);
+            }
+        }
+        for (row, label) in [(1, "Peak"), (2, "RMS")] {
+            let y = area.bottom() + 6.0 + 13.0 * row as f32;
+            painter.text(Pos2::new(rect.left() + 5.0, y), Align2::LEFT_TOP, label, small.clone(), text);
+        }
+    }
 }
 
 impl eframe::App for ScopeApp {
@@ -620,6 +802,30 @@ impl eframe::App for ScopeApp {
         }
         let painter = ui.painter_at(avail);
         let gap = 6.0;
+        // Stereo picture and levels sit in a column on the right, or fill the window if nothing else is on.
+        let stacked = self.show_scope || self.show_spectrum || self.show_spectrogram;
+        let mut avail = avail;
+        if self.show_stereo || self.show_levels {
+            let width = if stacked { (avail.width() * 0.24).clamp(110.0, 260.0) } else { avail.width() };
+            let side = Rect::from_min_max(Pos2::new(avail.right() - width, avail.top()), avail.max);
+            avail.max.x = side.left() - gap;
+            let (mut upper, mut lower) = (side, side);
+            if self.show_stereo && self.show_levels {
+                let split = side.top() + (width + 50.0).min(side.height() * 0.55);
+                upper.max.y = split - gap;
+                lower.min.y = split;
+            }
+            if self.show_stereo {
+                self.draw_stereo(&painter, upper);
+            }
+            if self.show_levels {
+                self.draw_levels(&painter, lower);
+                if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| lower.contains(p)) {
+                    self.meter.reset_clip();
+                }
+            }
+        }
+
         // The visible views share the height by weight, from top to bottom.
         let (scope_w, spectrum_w, spectrogram_w) = (0.36, 0.64, 0.9);
         let views = [
