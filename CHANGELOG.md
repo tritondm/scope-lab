@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-25
 
 - Spectrogram: a scrolling heat map of the spectrum over time (2 to 30 s, logarithmic 20 Hz to 20 kHz), with
   adjustable floor and ceiling and a readout of frequency, level and time under the mouse.

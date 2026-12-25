@@ -1,6 +1,6 @@
 [package]
 name = "scope-lab"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Transparent oscilloscope and spectrum analyser for audio inputs, built with egui"
 license = "MIT"
