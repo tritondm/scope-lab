@@ -1,10 +1,10 @@
 # scope-lab
 
-An oscilloscope, spectrum analyser and spectrogram in one transparent window, written in Rust with `egui`.
+An oscilloscope, spectrum analyser, spectrogram, stereo and level meter in one transparent window, written in Rust with `egui`.
 Pick the source: a real input (for example a USB mixer), the monitor of an output
 (whatever the computer is playing), or a built-in demo signal.
 
-![scope-lab showing the demo signal: a sawtooth on the scope, its harmonics in the spectrum, and the filter opening and closing in the spectrogram heat map](docs/screenshot.png)
+![scope-lab showing the demo signal: waveform, spectrum, scrolling spectrogram, stereo picture and level meters](docs/demo.gif)
 
 The window follows the active [Omarchy](https://omarchy.org) theme live (colours are read from
 `~/.local/state/omarchy/current/theme/colors.toml`). Without Omarchy it uses a dark fallback palette.
