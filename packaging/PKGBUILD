@@ -1,6 +1,6 @@
 # Maintainer: tritondm <4564187+tritondm@users.noreply.github.com>
 pkgname=scope-lab
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='Transparent oscilloscope, spectrogram, spectrum, stereo and level meter for audio inputs'
 arch=('x86_64')
@@ -8,7 +8,8 @@ url='https://github.com/tritondm/scope-lab'
 license=('MIT')
 depends=('alsa-lib' 'glibc' 'hicolor-icon-theme' 'libgcc' 'libglvnd' 'libpipewire' 'libxkbcommon' 'pipewire' 'wayland')
 makedepends=('cargo' 'clang')
-optdepends=('libx11: X11 session'
+optdepends=('ffmpeg: visualizer videos'
+            'libx11: X11 session'
             'libxcursor: X11 session'
             'libxi: X11 session'
             'libxkbcommon-x11: X11 session')

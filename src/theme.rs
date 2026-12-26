@@ -87,7 +87,7 @@ impl Palette {
     }
 }
 
-fn hex(s: &str) -> Option<Color32> {
+pub fn hex(s: &str) -> Option<Color32> {
     let s = s.trim().trim_start_matches('#');
     if s.len() != 6 {
         return None;

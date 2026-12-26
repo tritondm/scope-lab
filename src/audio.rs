@@ -15,11 +15,13 @@ pub struct Ring {
     pub sample_rate: u32,
     /// Which pair of input channels is heard (0 = channels 1 and 2), or all of them.
     pub pair: Option<usize>,
+    /// While recording: every frame, until the recorder fetches it.
+    pub tap: Option<Vec<[f32; 2]>>,
 }
 
 impl Ring {
     pub fn new(sample_rate: u32) -> Self {
-        Self { data: vec![[0.0; 2]; RING_LEN], pos: 0, filled: 0, total: 0, sample_rate, pair: None }
+        Self { data: vec![[0.0; 2]; RING_LEN], pos: 0, filled: 0, total: 0, sample_rate, pair: None, tap: None }
     }
 
     /// Adds a mono sample.
@@ -33,6 +35,9 @@ impl Ring {
         self.pos = (self.pos + 1) % RING_LEN;
         self.filled = (self.filled + 1).min(RING_LEN);
         self.total += 1;
+        if let Some(tap) = &mut self.tap {
+            tap.push(frame);
+        }
     }
 
     /// Frames pushed since the last `clear`, including those already overwritten.

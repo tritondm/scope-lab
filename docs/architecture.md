@@ -1,6 +1,6 @@
 # Architecture
 
-scope-lab has one window and six small modules. Audio flows one way:
+scope-lab has one window and a handful of small modules. Audio flows one way:
 
 ```
  input device ──(cpal callback)──► Ring buffer ──► app (every frame) ──► scope / spectrum / spectrogram / meters
@@ -16,9 +16,12 @@ scope-lab has one window and six small modules. Audio flows one way:
 | `src/dsp.rs` | `Spectrum` (Hann window, real FFT, dBFS magnitude, per-bin smoothing, parabolic peak) and `trigger_start` for the scope. No I/O, fully unit-tested. |
 | `src/spectrogram.rs` | `Spectrogram`: history of levels (circular, 1024 columns by 512 log-frequency rows), heat colours and the texture it is drawn from. |
 | `src/meter.rs` | `Meter`: peak, hold, RMS, clipping and correlation per frame of audio, timed in samples. |
+| `src/visual.rs` | `Analysis` (envelopes, bars, waveform, timed in samples) and `Picture`, which draws it on the CPU into RGB pixels of any size. |
+| `src/style.rs` | `Settings` of the visualizer and their file, `Style` with everything needed to draw. |
+| `src/record.rs` | `Recorder` (ring to WAV) and `Render` (sound file to two MP4 files with `ffmpeg`). |
 | `src/theme.rs` | `Palette` parsed from Omarchy's `colors.toml`, and `Watch`, a `notify` watcher on `~/.local/state/omarchy/current` that flags theme switches. |
 | `src/app.rs` | The egui application: controls, drawing of scope and spectrum, window behaviour. |
-| `src/main.rs` | Command line (`--demo`, `--alpha`, `--list`, `--probe`) and window setup. |
+| `src/main.rs` | Command line (`--demo`, `--alpha`, `--list`, `--probe`, `--render`) and window setup. |
 
 ## Decisions worth knowing
 
@@ -36,6 +39,11 @@ scope-lab has one window and six small modules. Audio flows one way:
   `level - hysteresis`, so noise cannot cause jitter. With no edge the scope starts at sample 0.
 - **Drawing area.** The bar may grow wider than a very narrow window, so the plot area is clamped to the window
   rectangle (`intersect(full)` in `ScopeApp::ui`).
+- **Recording apart from the window.** `Ring::tap` collects every frame while recording and a thread writes it to
+  disk. The window cannot do that: a hidden window is not redrawn, and the ring holds little more than a second.
+- **Videos are computed, not filmed.** The picture is a function of the sound alone, so the export reads the WAV
+  file and draws picture after picture. Nothing is dropped, both formats get their own layout, and the preview
+  shows the same drawing code. `ffmpeg` is a separate program, not a library, to keep the build simple.
 - **Theme.** The palette is re-read when the watcher fires, never polled. A theme switch replaces files and
   symlinks inside `current/`, so the parent folder is watched, not the file.
 - **Transparency.** The viewport is created transparent, egui's clear colour is fully transparent, and the

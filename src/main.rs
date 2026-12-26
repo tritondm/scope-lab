@@ -5,8 +5,11 @@ mod app;
 mod audio;
 mod dsp;
 mod meter;
+mod record;
 mod spectrogram;
+mod style;
 mod theme;
+mod visual;
 
 use eframe::egui;
 
@@ -79,6 +82,14 @@ fn main() -> eframe::Result {
         probe(&id);
         return Ok(());
     }
+    // `scope-lab --render <sound file>`: make the visualizer videos next to it (no window).
+    if std::env::args().any(|a| a == "--render") {
+        if let Err(e) = render() {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let demo_only = std::env::args().any(|a| a == "--demo");
     // `--alpha 0..255` sets the starting background opacity (255 = opaque).
     let alpha = std::env::args().position(|a| a == "--alpha").and_then(|i| std::env::args().nth(i + 1)).and_then(|v| v.parse::<u8>().ok());
@@ -103,6 +114,49 @@ fn main() -> eframe::Result {
             Ok(Box::new(app::ScopeApp::new(demo_only, alpha, cc.egui_ctx.clone())))
         }),
     )
+}
+
+/// The value after `name` on the command line.
+fn option(name: &str) -> Option<String> {
+    std::env::args().skip_while(|a| a != name).nth(1)
+}
+
+fn seconds(name: &str) -> Result<Option<f64>, String> {
+    let Some(text) = option(name) else { return Ok(None) };
+    match text.parse::<f64>() {
+        Ok(v) if v.is_finite() && v >= 0.0 => Ok(Some(v)),
+        _ => Err(format!("{name} needs a number of seconds, not \"{text}\"")),
+    }
+}
+
+fn render() -> Result<(), String> {
+    use std::io::Write;
+    let audio = option("--render").ok_or("--render needs a sound file")?;
+    let mut settings = style::Settings::load();
+    settings.title = option("--title").unwrap_or_default();
+    if let Some(problem) = settings.problem() {
+        return Err(problem);
+    }
+    let (from, length) = (seconds("--from")?, seconds("--length")?);
+    let range = (from.is_some() || length.is_some()).then(|| (from.unwrap_or(0.0), length.unwrap_or(f64::MAX)));
+    let clip = seconds("--clip")?.unwrap_or(settings.clip as f64);
+    let job = record::Job {
+        audio: audio.into(),
+        style: settings.style(&theme::load()),
+        range,
+        clip: (clip > 0.0).then_some(clip),
+    };
+    let render = record::Render::start(job);
+    while !render.finished() {
+        print!("\r{} %", render.percent());
+        let _ = std::io::stdout().flush();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    print!("\r");
+    for file in render.result()? {
+        println!("{}", file.display());
+    }
+    Ok(())
 }
 
 fn probe(id: &str) {

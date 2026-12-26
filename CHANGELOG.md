@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - 2026-12-26
+
+- Visualizer: a disc of lines that ripples with the bass, a ring of spectrum bars and the waveform, with your own
+  logo, title, font and colours. Without a logo of your own it shows the kraXon logo.
+- Record: saves the sound as WAV and turns it into two MP4 videos, 16:9 and 9:16. The upright one can hold only the
+  loudest 15, 30 or 60 seconds. Needs `ffmpeg`.
+- Command line: `--render` makes the same videos from an existing sound file.
+
 ## 0.3.0 - 2026-12-25
 
 - Levels: peak with a 2 s hold, RMS and clip lights for left and right.

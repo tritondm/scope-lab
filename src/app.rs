@@ -3,11 +3,15 @@
 use crate::audio::{self, Capture, Demo, InputInfo, Ring, SharedRing, DEMO_RATE};
 use crate::dsp::{band_level, trigger_start, Spectrum};
 use crate::meter::{self, Meter};
+use crate::record::{self, Job, Recorder, Render};
 use crate::spectrogram::{self, Spectrogram};
+use crate::style::{Settings, Style};
 use crate::theme::{self, Palette};
+use crate::visual::{Analysis, Picture};
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, ViewportCommand,
 };
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -70,6 +74,21 @@ pub struct ScopeApp {
     heat_span: f32,
     heat_floor: f32,
     heat_ceiling: f32,
+
+    // Visualizer and recording
+    show_visual: bool,
+    /// Preview the upright picture instead of the wide one.
+    upright: bool,
+    video: Settings,
+    video_problem: Option<String>,
+    analysis: Analysis,
+    /// The picture of the preview with the style it was made for.
+    picture: Option<(Picture, Style)>,
+    picture_texture: Option<egui::TextureHandle>,
+    recorder: Option<Recorder>,
+    renders: Vec<Render>,
+    /// Result of the last recording: a text, and the folder if there is one to open.
+    notice: Option<(String, Option<PathBuf>)>,
 }
 
 impl ScopeApp {
@@ -115,7 +134,18 @@ impl ScopeApp {
             heat_span: 4.0,
             heat_floor: -80.0,
             heat_ceiling: -10.0,
+            show_visual: false,
+            upright: false,
+            video_problem: None,
+            video: Settings::load(),
+            analysis: Analysis::new(DEMO_RATE as f32),
+            picture: None,
+            picture_texture: None,
+            recorder: None,
+            renders: Vec::new(),
+            notice: None,
         };
+        app.video_problem = app.video.problem();
         if !demo_only {
             // Switch to the first real input by default, if there is one.
             if let Some(first) = app.inputs.first().cloned() {
@@ -126,6 +156,8 @@ impl ScopeApp {
     }
 
     fn select(&mut self, src: Source) {
+        // The next source may have another sample rate: the recording ends here.
+        self.stop_recording();
         self.capture = None;
         self.error = None;
         self.ring.lock().unwrap().pair = None;
@@ -150,6 +182,141 @@ impl ScopeApp {
         self.spectrogram.reset();
         self.meter = Meter::default();
         self.dots.clear();
+        self.analysis = Analysis::new(self.sample_rate());
+    }
+
+    fn start_recording(&mut self) {
+        self.notice = None;
+        let started = record::new_path(&self.video.title)
+            .ok_or("No home folder".to_string())
+            .and_then(|path| Recorder::start(self.ring.clone(), path).map_err(|e| e.to_string()));
+        match started {
+            Ok(r) => self.recorder = Some(r),
+            Err(e) => self.notice = Some((format!("Recording: {e}"), None)),
+        }
+    }
+
+    /// Ends the recording, if there is one, and starts computing its videos.
+    fn stop_recording(&mut self) {
+        let Some(recorder) = self.recorder.take() else { return };
+        match recorder.stop() {
+            Ok(audio) => self.renders.push(Render::start(Job {
+                audio,
+                style: self.video.style(&self.theme),
+                range: None,
+                clip: (self.video.clip > 0).then_some(self.video.clip as f64),
+            })),
+            Err(e) => self.notice = Some((e, None)),
+        }
+    }
+
+    /// Looks after recordings and videos in progress.
+    fn check_recording(&mut self) {
+        if self.recorder.as_ref().is_some_and(|r| r.failed()) {
+            self.stop_recording();
+        }
+        while let Some(i) = self.renders.iter().position(|r| r.finished()) {
+            let render = self.renders.remove(i);
+            let folder = render.audio.parent().map(PathBuf::from);
+            let text = match render.result() {
+                Ok(_) => "Videos saved".to_string(),
+                Err(e) => format!("Sound saved, but no video. {e}"),
+            };
+            self.notice = Some((text, folder));
+        }
+    }
+
+    fn recording_status(&mut self, ui: &mut egui::Ui) {
+        if let Some(r) = &self.recorder {
+            let s = r.started.elapsed().as_secs();
+            ui.colored_label(self.theme.red, format!("Recording {}:{:02}", s / 60, s % 60));
+        }
+        for r in &self.renders {
+            ui.label(format!("Making videos {} %", r.percent()));
+        }
+        let mut close = false;
+        if let Some((text, folder)) = &self.notice {
+            ui.label(text);
+            if let Some(folder) = folder
+                && ui.button("Open folder").on_hover_text(folder.display().to_string()).clicked()
+            {
+                let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+                if let Ok(mut child) = std::process::Command::new(opener).arg(folder).spawn() {
+                    std::thread::spawn(move || child.wait());
+                }
+            }
+            close = ui.button("✖").on_hover_text("Hide this message").clicked();
+        }
+        if close {
+            self.notice = None;
+        }
+    }
+
+    /// Content of the video menu: how the visualizer looks and what gets saved.
+    fn video_settings(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(360.0);
+        let before = self.video.clone();
+        egui::Grid::new("video").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+            row(ui, "Preview", "Which of the two videos the window shows. Both are always made.", |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.upright, false, "16:9");
+                    ui.selectable_value(&mut self.upright, true, "9:16");
+                })
+                .response
+            });
+            row(ui, "9:16 length", "The upright video can hold only the loudest part of the recording, for example for a Short or a Reel.", |ui| {
+                ui.horizontal(|ui| {
+                    for (seconds, label) in [(0, "Everything"), (60, "60 s"), (30, "30 s"), (15, "15 s")] {
+                        ui.selectable_value(&mut self.video.clip, seconds, label);
+                    }
+                })
+                .response
+            });
+            let v = &mut self.video;
+            for (label, tip, hint, field) in [
+                ("Title", "Shown in the picture and used in the file names.", "none", &mut v.title),
+                ("Logo", "Path of a PNG picture, best with a transparent background. Empty: the kraXon logo. Write none to show no logo.", "kraXon", &mut v.logo),
+                ("Font", "Path of a .ttf or .otf file for the title.", "built in", &mut v.font),
+                ("Background", "Colour behind everything, for example #0D1B21. Empty: from the theme.", "from the theme", &mut v.background),
+                ("Lines", "Colour of the disc and the inner part of the bars. Empty: from the theme.", "from the theme", &mut v.line),
+                ("Accent", "Colour of the kick, the waveform and the title. Empty: from the theme.", "from the theme", &mut v.accent),
+            ] {
+                row(ui, label, tip, |ui| ui.add(egui::TextEdit::singleline(field).hint_text(hint).desired_width(230.0)));
+            }
+        });
+        if self.video != before {
+            self.video_problem = self.video.problem();
+            if let Err(e) = self.video.save() {
+                self.video_problem = Some(format!("Could not save the settings: {e}"));
+            }
+        }
+        if let Some(problem) = &self.video_problem {
+            ui.colored_label(self.theme.red, problem);
+        }
+    }
+
+    fn draw_visual(&mut self, painter: &egui::Painter, area: Rect) {
+        let ratio = if self.upright { 9.0 / 16.0 } else { 16.0 / 9.0 };
+        let width = area.width().min(area.height() * ratio);
+        let rect = Rect::from_center_size(area.center(), egui::vec2(width, width / ratio));
+        // Sharp on the screen, but never larger than the video.
+        let zoom = painter.ctx().pixels_per_point().min(1080.0 / rect.width().min(rect.height()).max(1.0));
+        let size = [(rect.width() * zoom) as usize, (rect.height() * zoom) as usize];
+        if size[0].min(size[1]) < 40 {
+            return;
+        }
+        let style = self.video.style(&self.theme);
+        if !self.picture.as_ref().is_some_and(|(p, s)| [p.width, p.height] == size && *s == style) {
+            self.picture = Some((Picture::new(size[0], size[1], &style), style));
+        }
+        let Some((picture, _)) = &mut self.picture else { return };
+        picture.draw(&self.analysis);
+        let image = egui::ColorImage::from_rgb(size, &picture.rgb);
+        let options = egui::TextureOptions::LINEAR;
+        let texture = self.picture_texture.get_or_insert_with(|| painter.ctx().load_texture("visual", image.clone(), options));
+        texture.set(image, options);
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        painter.image(texture.id(), rect, uv, Color32::WHITE);
     }
 
     /// Choice of the channel pair, for devices with more than two channels.
@@ -230,13 +397,38 @@ impl ScopeApp {
             egui::Popup::menu(&settings)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| self.settings(ui));
+            ui.separator();
+            ui.toggle_value(&mut self.show_visual, "Visualizer")
+                .on_hover_text("Show the picture of the video instead of the measuring views.");
+            let video = ui.button("🎬 Video").on_hover_text("Title, logo, colours and length of the videos");
+            egui::Popup::menu(&video)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.video_settings(ui));
+            if self.recorder.is_some() {
+                if ui.button("⏹ Stop").on_hover_text("End the recording and make the videos").clicked() {
+                    self.stop_recording();
+                }
+            } else if ui
+                .button("⏺ Record")
+                .on_hover_text("Record the sound. After Stop it becomes two videos, 16:9 and 9:16, in the folder Videos/scope-lab.")
+                .clicked()
+            {
+                self.start_recording();
+            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(c) = &self.capture {
+                if self.recorder.is_none()
+                    && self.renders.is_empty()
+                    && self.notice.is_none()
+                    && let Some(c) = &self.capture
+                {
                     ui.weak(format!("{} Hz · {} ch · {}", c.sample_rate, c.channels, c.format));
                 }
             });
         });
+        if self.recorder.is_some() || !self.renders.is_empty() || self.notice.is_some() {
+            ui.horizontal(|ui| self.recording_status(ui));
+        }
         if let Some(err) = &self.error {
             ui.colored_label(self.theme.red, err);
         }
@@ -401,6 +593,12 @@ impl ScopeApp {
             ring.latest_frames(STEREO_DOTS, &mut self.dots);
         }
         self.meter.process(&self.frames, self.sample_rate());
+        if self.show_visual {
+            if self.analysis.rate() != self.sample_rate() {
+                self.analysis = Analysis::new(self.sample_rate());
+            }
+            self.analysis.advance(&self.frames);
+        }
         if self.show_spectrogram {
             self.spectrogram.update(&self.ring, self.spectrum.size(), self.heat_span);
         }
@@ -799,10 +997,11 @@ impl eframe::App for ScopeApp {
             self.theme.apply(&ctx);
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
-        if ctx.input(|i| i.key_pressed(egui::Key::H)) {
+        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::H)) {
             self.show_controls = !self.show_controls;
         }
         self.update_data(dt);
+        self.check_recording();
 
         // Semi-transparent background, opacity set by the slider
         let full = ui.max_rect();
@@ -820,6 +1019,11 @@ impl eframe::App for ScopeApp {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         let painter = ui.painter_at(avail);
+        ctx.request_repaint_after(Duration::from_millis(16));
+        if self.show_visual {
+            self.draw_visual(&painter, avail);
+            return;
+        }
         let gap = 6.0;
         // Stereo picture and levels sit in a column on the right, or fill the window if nothing else is on.
         let stacked = self.show_scope || self.show_spectrum || self.show_spectrogram;
@@ -868,7 +1072,17 @@ impl eframe::App for ScopeApp {
                 _ => self.draw_spectrogram(&painter, rect, resp.hover_pos()),
             }
         }
-        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+
+    /// Closing the window ends a recording; its videos are finished before the program ends.
+    fn on_exit(&mut self) {
+        self.stop_recording();
+        for render in self.renders.drain(..) {
+            match render.result() {
+                Ok(files) => files.iter().for_each(|f| println!("{}", f.display())),
+                Err(e) => eprintln!("Error: {e}"),
+            }
+        }
     }
 }
 

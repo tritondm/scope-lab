@@ -6,6 +6,11 @@ Pick the source: a real input (for example a USB mixer), the monitor of an outpu
 
 ![scope-lab showing the demo signal: waveform, spectrum, scrolling spectrogram, stereo picture and level meters](docs/demo.gif)
 
+It also turns your music into videos, 16:9 and 9:16 in one go ([how](#videos-of-your-music)). Here with a real track,
+kraXon's triton-0-1:
+
+![The visualizer in both video formats: with every kick a red dot in a disc of lines grows into a ring, surrounded by spectrum bars, next to the waveform, logo and title](docs/visualizer.gif)
+
 The window follows the active [Omarchy](https://omarchy.org) theme live (colours are read from
 `~/.local/state/omarchy/current/theme/colors.toml`). Without Omarchy it uses a dark fallback palette.
 
@@ -22,12 +27,12 @@ The window follows the active [Omarchy](https://omarchy.org) theme live (colours
 On Arch and Omarchy, install the ready-made package from the [releases](https://github.com/tritondm/scope-lab/releases):
 
 ```
-sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.3.0/scope-lab-0.3.0-1-x86_64.pkg.tar.zst
+sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.4.0/scope-lab-0.4.0-1-x86_64.pkg.tar.zst
 ```
 
 It is built by GitHub Actions from the tagged source and is not signed. It does not update itself.
 
-**Windows 10 and 11:** download [scope-lab-0.3.0-windows-x86_64.zip](https://github.com/tritondm/scope-lab/releases/download/v0.3.0/scope-lab-0.3.0-windows-x86_64.zip),
+**Windows 10 and 11:** download [scope-lab-0.4.0-windows-x86_64.zip](https://github.com/tritondm/scope-lab/releases/download/v0.4.0/scope-lab-0.4.0-windows-x86_64.zip),
 unpack it and start `scope-lab.exe`. Nothing gets installed. It needs a graphics driver with DirectX 12.
 The program is not signed, so Windows may warn on the first start ("More info", then "Run anyway").
 The Windows version is new: the window is tested, recording real audio is not yet. Reports are welcome.
@@ -77,6 +82,36 @@ Without the title bar, drag the window by the graph area.
 The spectrum is logarithmic (20 Hz to 20 kHz) in dBFS: a full-scale sine reads 0 dB.
 The peak frequency is refined with a parabola between bins, so it is finer than the bin width.
 
+## Videos of your music
+
+**⏺ Record** saves what the selected source plays. After **⏹ Stop**, two videos are computed from it:
+1920×1080 for YouTube and 1080×1920 for Shorts, Reels and TikTok, each with its own layout, at 30 pictures per second.
+**Visualizer** shows the picture live. Sound and videos end up in `Videos/scope-lab/<date and time>/`:
+
+```
+2026-12-26_20-15-00_My track.wav         the recording, 32-bit float
+2026-12-26_20-15-00_My track-16x9.mp4
+2026-12-26_20-15-00_My track-9x16.mp4
+```
+
+**🎬 Video** sets title, logo (PNG), font and colours, and whether the upright video holds the whole recording or
+only its loudest 15, 30 or 60 seconds. Without a logo of your own the kraXon logo is shown; write `none` into the field to hide it.
+Everything except the title is remembered in `~/.config/scope-lab/video.toml`.
+
+The videos are not filmed from the window, so you can hide it or work on something else meanwhile. Closing the
+window ends the recording; the program finishes the videos before it quits. Switching the source also ends it.
+
+The same works with a finished sound file (WAV, FLAC, MP3 and whatever else `ffmpeg` reads). The videos are saved
+next to it, and existing files are never replaced:
+
+```
+scope-lab --render track.wav --title "My track"
+scope-lab --render track.wav --clip 30               # upright video: only the loudest 30 s
+scope-lab --render track.wav --from 85 --length 30   # both videos: 30 s from 1:25
+```
+
+This needs `ffmpeg` (Arch: `ffmpeg`; on Windows `ffmpeg.exe` and `ffprobe.exe` in the `PATH`). Without it, only the sound is saved.
+
 ## Hyprland
 
 "Always on top" cannot be honoured by every Wayland compositor. On Hyprland, a window rule for the
@@ -96,6 +131,9 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 - `src/dsp.rs`: FFT spectrum (Hann window, dBFS, smoothing) and scope trigger, with tests
 - `src/spectrogram.rs`: scrolling heat map of the spectrum over time, with tests
 - `src/meter.rs`: peak, RMS, clipping and phase correlation, with tests
+- `src/visual.rs`: the visualizer picture, with tests
+- `src/style.rs`: its colours, logo, font and title, with tests
+- `src/record.rs`: recording to WAV and video export with `ffmpeg`, with tests
 - `src/theme.rs`: Omarchy palette and a watcher that notices theme switches
 - `src/app.rs`: user interface and drawing
 - Design notes: [docs/architecture.md](docs/architecture.md); changes: [CHANGELOG.md](CHANGELOG.md)
@@ -104,6 +142,7 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 ## Known limits
 
 - Scope, spectrum and spectrogram show the mono mix of left and right.
+- A recording is limited to 4 GB, about three hours at 48 kHz.
 - The peak level is the sample peak, not the true peak between samples.
 - The audio callback briefly locks the ring buffer (mutex); that is enough for this use.
 - Switching sources can make cpal print "Device disconnected" in the terminal. It is harmless.
@@ -111,4 +150,5 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The kraXon logo (`share/logo-on-*.png`) is not covered by it: it may be used as part of
+scope-lab, all other rights stay with kraXon.

@@ -12,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: ffmpeg for the video test
+        run: choco install ffmpeg --no-progress -y
       - run: cargo test --release --locked
       - run: cargo build --release --locked
       - name: Start the app and take a screenshot
