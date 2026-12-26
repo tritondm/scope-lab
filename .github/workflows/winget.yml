@@ -16,8 +16,8 @@ jobs:
         run: |
           winget --version
           winget validate --manifest packaging/winget
-          # 0x8A150068: valid, but with warnings. The winget here is older than schema 1.28 and warns about its header.
-          if ($LASTEXITCODE -and $LASTEXITCODE -ne 0x8A150068) { throw "validate: $LASTEXITCODE" }
+          # -1978335192 (0x8A150028): valid, but with warnings. The winget here is older than schema 1.28 and warns about its header.
+          if ($LASTEXITCODE -and $LASTEXITCODE -ne -1978335192) { throw "validate: $LASTEXITCODE" }
           winget settings --enable LocalManifestFiles
           winget install --manifest packaging/winget --accept-package-agreements --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE) { throw "install: $LASTEXITCODE" }
