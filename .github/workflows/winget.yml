@@ -1,0 +1,37 @@
+# Installs the winget package from packaging/winget on a real Windows and makes a video with it.
+name: winget
+on:
+  push:
+    paths: ["packaging/winget/**", ".github/workflows/winget.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and install
+        shell: pwsh
+        run: |
+          winget --version
+          winget validate --manifest packaging/winget
+          if ($LASTEXITCODE) { throw "validate: $LASTEXITCODE" }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest packaging/winget --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { throw "install: $LASTEXITCODE" }
+      - name: Use it from a fresh environment
+        shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          Get-Command scope-lab, ffmpeg, ffprobe | Format-List Name, Source
+          ffmpeg -v error -f lavfi -i "sine=f=60:d=2" tone.wav
+          $p = Start-Process scope-lab -ArgumentList '--render tone.wav --title Test' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode) { throw "scope-lab: $($p.ExitCode)" }
+          if (-not (Test-Path tone-16x9.mp4) -or -not (Test-Path tone-9x16.mp4)) { throw "no videos" }
+          Get-ChildItem tone*
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          winget uninstall --manifest packaging/winget --disable-interactivity
+          if ($LASTEXITCODE) { throw "uninstall: $LASTEXITCODE" }
