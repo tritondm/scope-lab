@@ -1,6 +1,6 @@
 [package]
 name = "scope-lab"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "Transparent oscilloscope and spectrum analyser for audio inputs, built with egui"
 license = "MIT"
@@ -16,4 +16,5 @@ cpal = { version = "0.18.2", features = ["pipewire"] }
 eframe = "0.38.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 notify = "9.0.0"
+rfd = "0.18"
 rustfft = "6.4.1"

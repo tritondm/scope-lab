@@ -21,18 +21,19 @@ The window follows the active [Omarchy](https://omarchy.org) theme live (colours
   - Arch/Omarchy: `pipewire alsa-lib clang` (usually already installed)
   - Debian/Ubuntu: `libpipewire-0.3-dev libasound2-dev libspa-0.2-dev clang pkg-config`
 - A Wayland or X11 session
+- To choose a logo with **Browse…**: `xdg-desktop-portal` with a backend for your desktop (usually already installed), or `zenity`
 
 ## Install
 
 On Arch and Omarchy, install the ready-made package from the [releases](https://github.com/tritondm/scope-lab/releases):
 
 ```
-sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.4.0/scope-lab-0.4.0-1-x86_64.pkg.tar.zst
+sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.4.1/scope-lab-0.4.1-1-x86_64.pkg.tar.zst
 ```
 
 It is built by GitHub Actions from the tagged source and is not signed. It does not update itself.
 
-**Windows 10 and 11:** download [scope-lab-0.4.0-windows-x86_64.zip](https://github.com/tritondm/scope-lab/releases/download/v0.4.0/scope-lab-0.4.0-windows-x86_64.zip),
+**Windows 10 and 11:** download [scope-lab-0.4.1-windows-x86_64.zip](https://github.com/tritondm/scope-lab/releases/download/v0.4.1/scope-lab-0.4.1-windows-x86_64.zip),
 unpack it and start `scope-lab.exe`. Nothing gets installed. It needs a graphics driver with DirectX 12.
 The program is not signed, so Windows may warn on the first start ("More info", then "Run anyway").
 The Windows version is new: the window is tested, recording real audio is not yet. Reports are welcome.
@@ -77,7 +78,8 @@ settings menu, grouped into Display, Scope, Spectrum and Spectrogram; hovering a
 | Channels | Drop-down next to the source, for devices with more than two channels: all, or one pair |
 | Hide the bar | **H** |
 
-Without the title bar, drag the window by the graph area.
+The window starts with a title bar on Windows and without one on Linux (Settings → Title bar). Without it, drag the
+window by the graph area.
 
 The spectrum is logarithmic (20 Hz to 20 kHz) in dBFS: a full-scale sine reads 0 dB.
 The peak frequency is refined with a parabola between bins, so it is finer than the bin width.
@@ -95,7 +97,8 @@ The peak frequency is refined with a parabola between bins, so it is finer than 
 ```
 
 **🎬 Video** sets title, logo (PNG), font and colours, and whether the upright video holds the whole recording or
-only its loudest 15, 30 or 60 seconds. Without a logo of your own the kraXon logo is shown; write `none` into the field to hide it.
+only its loudest 15, 30 or 60 seconds. **Browse…** picks the logo with the file dialog of your
+system. Without a logo of your own the kraXon logo is shown; write `none` into the field to hide it.
 Everything except the title is remembered in `~/.config/scope-lab/video.toml`.
 
 The videos are not filmed from the window, so you can hide it or work on something else meanwhile. Closing the

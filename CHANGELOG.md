@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 - 2026-12-27
+
+- Logo: **Browse…** in the Video menu picks the PNG file with the system's file dialog.
+  The line below shows which logo is in use.
+- Windows: the window starts with a title bar. It can still be switched off in the settings.
+
 ## 0.4.0 - 2026-12-26
 
 - Visualizer: a disc of lines that ripples with the bass, a ring of spectrum bars and the waveform, with your own

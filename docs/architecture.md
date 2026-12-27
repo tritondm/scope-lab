@@ -44,6 +44,8 @@ scope-lab has one window and a handful of small modules. Audio flows one way:
 - **Videos are computed, not filmed.** The picture is a function of the sound alone, so the export reads the WAV
   file and draws picture after picture. Nothing is dropped, both formats get their own layout, and the preview
   shows the same drawing code. `ffmpeg` is a separate program, not a library, to keep the build simple.
+- **File dialog.** `rfd` opens the dialog of the system: Explorer on Windows, the desktop portal on Linux. It waits in
+  a thread of its own, so the views and a recording go on while it is open.
 - **Theme.** The palette is re-read when the watcher fires, never polled. A theme switch replaces files and
   symlinks inside `current/`, so the parent folder is watched, not the file.
 - **Transparency.** The viewport is created transparent, egui's clear colour is fully transparent, and the

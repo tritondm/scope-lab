@@ -12,10 +12,12 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, ViewportCommand,
 };
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const FFT_SIZES: [usize; 5] = [1024, 2048, 4096, 8192, 16384];
+/// Whether the window starts with a title bar. Windows users expect one, tiling desktops do without.
+pub const TITLE_BAR: bool = cfg!(windows);
 const F_MIN: f32 = 20.0;
 /// Frames drawn as dots in the stereo picture (43 ms at 48 kHz).
 const STEREO_DOTS: usize = 2048;
@@ -81,6 +83,10 @@ pub struct ScopeApp {
     upright: bool,
     video: Settings,
     video_problem: Option<String>,
+    /// Set by the button that asks for a logo file; the dialog opens in the same frame.
+    choose_logo: bool,
+    /// Delivers the chosen logo while the file dialog is open.
+    logo_dialog: Option<mpsc::Receiver<Option<PathBuf>>>,
     analysis: Analysis,
     /// The picture of the preview with the style it was made for.
     picture: Option<(Picture, Style)>,
@@ -122,7 +128,7 @@ impl ScopeApp {
             show_levels: true,
             bg_alpha: alpha.unwrap_or(140),
             always_on_top: false,
-            decorations: false,
+            decorations: TITLE_BAR,
             scope_len: 1024,
             scope_gain: 1.0,
             trigger_on: true,
@@ -137,6 +143,8 @@ impl ScopeApp {
             show_visual: false,
             upright: false,
             video_problem: None,
+            choose_logo: false,
+            logo_dialog: None,
             video: Settings::load(),
             analysis: Analysis::new(DEMO_RATE as f32),
             picture: None,
@@ -273,26 +281,81 @@ impl ScopeApp {
                 .response
             });
             let v = &mut self.video;
+            row(ui, "Title", "Shown in the picture and used in the file names.", |ui| text_field(ui, "none", &mut v.title, FIELD));
+            row(ui, "Logo", "A PNG picture, best with a transparent background. Empty: the kraXon logo. Write none to show no logo.", |ui| {
+                ui.horizontal(|ui| {
+                    let button = 80.0;
+                    let field = text_field(ui, "kraXon", &mut v.logo, FIELD - button - ui.spacing().item_spacing.x);
+                    let browse = egui::Button::new("Browse…")
+                        .min_size(egui::vec2(button, 0.0))
+                        // Menus draw their buttons without a frame.
+                        .stroke(ui.visuals().window_stroke);
+                    if ui.add_enabled(self.logo_dialog.is_none(), browse).clicked() {
+                        self.choose_logo = true;
+                    }
+                    field
+                })
+                .response
+            });
+            // The field is too narrow for most paths, so the file name gets a line of its own.
+            let (name, path) = v.logo_in_use();
+            row(ui, "", &path, |ui| {
+                ui.scope(|ui| {
+                    ui.set_max_width(FIELD);
+                    ui.add(egui::Label::new(egui::RichText::new(name).weak()).truncate().show_tooltip_when_elided(false))
+                })
+                .inner
+            });
             for (label, tip, hint, field) in [
-                ("Title", "Shown in the picture and used in the file names.", "none", &mut v.title),
-                ("Logo", "Path of a PNG picture, best with a transparent background. Empty: the kraXon logo. Write none to show no logo.", "kraXon", &mut v.logo),
                 ("Font", "Path of a .ttf or .otf file for the title.", "built in", &mut v.font),
                 ("Background", "Colour behind everything, for example #0D1B21. Empty: from the theme.", "from the theme", &mut v.background),
                 ("Lines", "Colour of the disc and the inner part of the bars. Empty: from the theme.", "from the theme", &mut v.line),
                 ("Accent", "Colour of the kick, the waveform and the title. Empty: from the theme.", "from the theme", &mut v.accent),
             ] {
-                row(ui, label, tip, |ui| ui.add(egui::TextEdit::singleline(field).hint_text(hint).desired_width(230.0)));
+                row(ui, label, tip, |ui| text_field(ui, hint, field, FIELD));
             }
         });
         if self.video != before {
-            self.video_problem = self.video.problem();
-            if let Err(e) = self.video.save() {
-                self.video_problem = Some(format!("Could not save the settings: {e}"));
-            }
+            self.video_changed();
         }
         if let Some(problem) = &self.video_problem {
             ui.colored_label(self.theme.red, problem);
         }
+    }
+
+    /// Checks and remembers the video settings.
+    fn video_changed(&mut self) {
+        self.video_problem = self.video.problem();
+        if let Err(e) = self.video.save() {
+            self.video_problem = Some(format!("Could not save the settings: {e}"));
+        }
+    }
+
+    /// Opens the system's file dialog when asked to, and takes over the logo chosen in it.
+    /// The dialog waits in a thread of its own, so the views and a recording go on.
+    fn update_logo_dialog(&mut self, frame: &eframe::Frame) {
+        if std::mem::take(&mut self.choose_logo) && self.logo_dialog.is_none() {
+            let mut dialog = rfd::FileDialog::new()
+                .set_title("Choose a logo")
+                .add_filter("PNG picture", &["png"])
+                .set_parent(frame);
+            if let Some(folder) = self.video.logo_folder() {
+                dialog = dialog.set_directory(folder);
+            }
+            let (send, receive) = mpsc::channel();
+            std::thread::spawn(move || send.send(dialog.pick_file()));
+            self.logo_dialog = Some(receive);
+        }
+        let Some(dialog) = &self.logo_dialog else { return };
+        match dialog.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Ok(Some(path)) => {
+                self.video.logo = path.display().to_string();
+                self.video_changed();
+            }
+            Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+        self.logo_dialog = None;
     }
 
     fn draw_visual(&mut self, painter: &egui::Painter, area: Rect) {
@@ -990,7 +1053,7 @@ impl eframe::App for ScopeApp {
         [0.0, 0.0, 0.0, 0.0]
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.theme_watch.take_changed() {
             self.theme = theme::load();
@@ -1011,6 +1074,7 @@ impl eframe::App for ScopeApp {
             self.controls(ui);
             ui.separator();
         }
+        self.update_logo_dialog(frame);
 
         // The controls row can grow wider than the window; never draw beyond it.
         let avail = ui.available_rect_before_wrap().intersect(full);
@@ -1090,6 +1154,13 @@ impl eframe::App for ScopeApp {
 fn section(ui: &mut egui::Ui, title: &str) {
     ui.label(egui::RichText::new(title).strong());
     ui.end_row();
+}
+
+/// Width of the text fields in the video menu.
+const FIELD: f32 = 230.0;
+
+fn text_field(ui: &mut egui::Ui, hint: &str, text: &mut String, width: f32) -> egui::Response {
+    ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(width))
 }
 
 /// One row in a settings grid: label and control share the same tooltip.

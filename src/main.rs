@@ -100,7 +100,7 @@ fn main() -> eframe::Result {
             .with_app_id("scope-lab")
             .with_inner_size([1200.0, 860.0])
             .with_transparent(true)
-            .with_decorations(false),
+            .with_decorations(app::TITLE_BAR),
         ..Default::default()
     };
     #[cfg(windows)]

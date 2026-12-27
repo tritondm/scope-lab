@@ -90,6 +90,25 @@ impl Settings {
         None
     }
 
+    /// The logo in use, for people: its file name, and where it comes from.
+    pub fn logo_in_use(&self) -> (String, String) {
+        match self.logo.trim() {
+            "" => ("kraXon (built in)".to_string(), "No file chosen.".to_string()),
+            NO_LOGO => ("No logo".to_string(), "Empty the field to get the kraXon logo.".to_string()),
+            logo => {
+                let path = home(logo);
+                let name = path.file_name().map_or(logo.to_string(), |n| n.to_string_lossy().into_owned());
+                (name, path.display().to_string())
+            }
+        }
+    }
+
+    /// Where the chosen logo lies, if there is one.
+    pub fn logo_folder(&self) -> Option<PathBuf> {
+        let folder = home(&self.logo).parent()?.to_path_buf();
+        folder.is_absolute().then_some(folder).filter(|f| f.is_dir())
+    }
+
     pub fn style(&self, palette: &Palette) -> Style {
         let theme = Style::from_palette(palette);
         Style {
@@ -223,6 +242,14 @@ mod tests {
         let (dark, light) = (logo("", "#0D1B21").unwrap(), logo("", "#FFFFFF").unwrap());
         assert_ne!(dark, light);
         assert!(logo("none", "#0D1B21").is_none());
+    }
+
+    #[test]
+    fn names_the_logo_in_use() {
+        let name = |logo: &str| Settings { logo: logo.into(), ..Default::default() }.logo_in_use().0;
+        assert_eq!(name(""), "kraXon (built in)");
+        assert_eq!(name(" none "), "No logo");
+        assert_eq!(name("/music/my band/logo 2.png"), "logo 2.png");
     }
 
     #[test]
