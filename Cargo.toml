@@ -1,6 +1,6 @@
 [package]
 name = "scope-lab"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 description = "Transparent oscilloscope and spectrum analyser for audio inputs, built with egui"
 license = "MIT"
@@ -18,3 +18,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 notify = "9.0.0"
 rfd = "0.18"
 rustfft = "6.4.1"
+
+# The tests listen to minutes of sound, which takes long without optimisation.
+[profile.dev.package]
+rustfft.opt-level = 3
+scope-lab.opt-level = 2

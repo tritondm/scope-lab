@@ -3,6 +3,7 @@
 
 mod app;
 mod audio;
+mod beat;
 mod dsp;
 mod meter;
 mod record;

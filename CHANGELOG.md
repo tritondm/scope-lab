@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-12-28
+
+- Tempo: a digital display of the beats per minute (60 to 200), for instruments whose tempo knob has no numbers.
+  It follows within seconds when the knob is turned. **×2** and **÷2** correct it when it reads half or double.
+- Pads for lows, mids and highs that light up with every hit.
+
 ## 0.4.1 - 2026-12-27
 
 - Logo: **Browse…** in the Video menu picks the PNG file with the system's file dialog.

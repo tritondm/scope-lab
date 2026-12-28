@@ -16,6 +16,7 @@ scope-lab has one window and a handful of small modules. Audio flows one way:
 | `src/dsp.rs` | `Spectrum` (Hann window, real FFT, dBFS magnitude, per-bin smoothing, parabolic peak) and `trigger_start` for the scope. No I/O, fully unit-tested. |
 | `src/spectrogram.rs` | `Spectrogram`: history of levels (circular, 1024 columns by 512 log-frequency rows), heat colours and the texture it is drawn from. |
 | `src/meter.rs` | `Meter`: peak, hold, RMS, clipping and correlation per frame of audio, timed in samples. |
+| `src/beat.rs` | `Beat`: onsets per frequency range, the pads' light, and the tempo from how the onsets repeat, timed in samples. |
 | `src/visual.rs` | `Analysis` (envelopes, bars, waveform, timed in samples) and `Picture`, which draws it on the CPU into RGB pixels of any size. |
 | `src/style.rs` | `Settings` of the visualizer and their file, `Style` with everything needed to draw. |
 | `src/record.rs` | `Recorder` (ring to WAV) and `Render` (sound file to two MP4 files with `ffmpeg`). |
@@ -35,6 +36,8 @@ scope-lab has one window and a handful of small modules. Audio flows one way:
 - **Smoothing.** Bars rise instantly and fall by at most `fall_db` per frame.
 - **Spectrogram timing.** A column every `span * rate / 1024` samples, counted with `Ring::total`, not one per
   frame. After a pause (freeze, hidden view) it continues with what the ring still holds, so the gap is not shown.
+- **Tempo.** Autocorrelation of the onsets of the last 12 s, refined over many beats for the decimal. The last 3.5 s are
+  also judged alone: if they agree twice on a slightly different tempo, a knob was turned and older onsets are dropped.
 - **Scope trigger.** A rising edge through the level, armed only after the signal has been below
   `level - hysteresis`, so noise cannot cause jitter. With no edge the scope starts at sample 0.
 - **Drawing area.** The bar may grow wider than a very narrow window, so the plot area is clamped to the window

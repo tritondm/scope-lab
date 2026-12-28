@@ -1,10 +1,10 @@
 # scope-lab
 
-An oscilloscope, spectrum analyser, spectrogram, stereo and level meter in one transparent window, written in Rust with `egui`.
+An oscilloscope, spectrum analyser, spectrogram, stereo, level and tempo meter in one transparent window, written in Rust with `egui`.
 Pick the source: a real input (for example a USB mixer), the monitor of an output
 (whatever the computer is playing), or a built-in demo signal.
 
-![scope-lab showing the demo signal: waveform, spectrum, scrolling spectrogram, stereo picture and level meters](docs/demo.gif)
+![scope-lab listening to a track: the tempo of 122.0 BPM in digits, pads flashing with lows, mids and highs, waveform, spectrum, scrolling spectrogram, stereo picture and level meters](docs/demo.gif)
 
 It also turns your music into videos, 16:9 and 9:16 in one go ([how](#videos-of-your-music)). Here with a real track,
 kraXon's triton-0-1:
@@ -28,12 +28,12 @@ The window follows the active [Omarchy](https://omarchy.org) theme live (colours
 On Arch and Omarchy, install the ready-made package from the [releases](https://github.com/tritondm/scope-lab/releases):
 
 ```
-sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.4.1/scope-lab-0.4.1-1-x86_64.pkg.tar.zst
+sudo pacman -U https://github.com/tritondm/scope-lab/releases/download/v0.5.0/scope-lab-0.5.0-1-x86_64.pkg.tar.zst
 ```
 
 It is built by GitHub Actions from the tagged source and is not signed. It does not update itself.
 
-**Windows 10 and 11:** download [scope-lab-0.4.1-windows-x86_64.zip](https://github.com/tritondm/scope-lab/releases/download/v0.4.1/scope-lab-0.4.1-windows-x86_64.zip),
+**Windows 10 and 11:** download [scope-lab-0.5.0-windows-x86_64.zip](https://github.com/tritondm/scope-lab/releases/download/v0.5.0/scope-lab-0.5.0-windows-x86_64.zip),
 unpack it and start `scope-lab.exe`. Nothing gets installed. It needs a graphics driver with DirectX 12.
 The program is not signed, so Windows may warn on the first start ("More info", then "Run anyway").
 The Windows version is new: the window is tested, recording real audio is not yet. Reports are welcome.
@@ -75,6 +75,7 @@ settings menu, grouped into Display, Scope, Spectrum and Spectrogram; hovering a
 | Spectrogram | Settings → time span, floor and ceiling of the heat colours; hovering shows frequency, level and time |
 | Stereo | Vectorscope (mono is a vertical line, it zooms to the signal) and phase correlation; below 0 the sound gets thin or vanishes in mono |
 | Levels | Peak (2 s hold) and RMS for left and right; clip lights stay on until you click the meter |
+| Tempo | Beats per minute, first shown after about 4 s; pale when the beat has stopped. **×2** and **÷2** if it reads half or double of what you mean. The pads light up with hits in the lows (below 160 Hz), mids and highs (above 2.5 kHz) |
 | Channels | Drop-down next to the source, for devices with more than two channels: all, or one pair |
 | Hide the bar | **H** |
 
@@ -134,6 +135,7 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 - `src/dsp.rs`: FFT spectrum (Hann window, dBFS, smoothing) and scope trigger, with tests
 - `src/spectrogram.rs`: scrolling heat map of the spectrum over time, with tests
 - `src/meter.rs`: peak, RMS, clipping and phase correlation, with tests
+- `src/beat.rs`: tempo and hits in the lows, mids and highs, with tests
 - `src/visual.rs`: the visualizer picture, with tests
 - `src/style.rs`: its colours, logo, font and title, with tests
 - `src/record.rs`: recording to WAV and video export with `ffmpeg`, with tests
@@ -145,6 +147,7 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 ## Known limits
 
 - Scope, spectrum and spectrogram show the mono mix of left and right.
+- The tempo needs a clear beat. With free playing or few hits it can be wrong or missing; the demo signal has none.
 - A recording is limited to 4 GB, about three hours at 48 kHz.
 - The peak level is the sample peak, not the true peak between samples.
 - The audio callback briefly locks the ring buffer (mutex); that is enough for this use.

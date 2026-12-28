@@ -1,6 +1,7 @@
 //! User interface: oscilloscope and spectrum analyser in one transparent window.
 
 use crate::audio::{self, Capture, Demo, InputInfo, Ring, SharedRing, DEMO_RATE};
+use crate::beat::Beat;
 use crate::dsp::{band_level, trigger_start, Spectrum};
 use crate::meter::{self, Meter};
 use crate::record::{self, Job, Recorder, Render};
@@ -41,6 +42,9 @@ pub struct ScopeApp {
     spectrum: Spectrum,
     spectrogram: Spectrogram,
     meter: Meter,
+    beat: Beat,
+    /// Doubles or halves the tempo shown: music fits both, and only the player knows which is meant.
+    tempo_factor: f32,
     /// Position in the stream up to which the meter has read.
     meter_pos: u64,
     /// Seconds since the input last delivered anything.
@@ -56,6 +60,7 @@ pub struct ScopeApp {
     show_spectrogram: bool,
     show_stereo: bool,
     show_levels: bool,
+    show_tempo: bool,
     bg_alpha: u8,
     always_on_top: bool,
     decorations: bool,
@@ -115,6 +120,8 @@ impl ScopeApp {
             spectrum: Spectrum::new(4096),
             spectrogram: Spectrogram::new(4096, 4.0),
             meter: Meter::default(),
+            beat: Beat::new(DEMO_RATE as f32),
+            tempo_factor: 1.0,
             meter_pos: 0,
             idle: 0.0,
             frames: Vec::new(),
@@ -126,6 +133,7 @@ impl ScopeApp {
             show_spectrogram: true,
             show_stereo: true,
             show_levels: true,
+            show_tempo: true,
             bg_alpha: alpha.unwrap_or(140),
             always_on_top: false,
             decorations: TITLE_BAR,
@@ -189,6 +197,8 @@ impl ScopeApp {
     fn restart_views(&mut self) {
         self.spectrogram.reset();
         self.meter = Meter::default();
+        self.beat = Beat::new(self.sample_rate());
+        self.tempo_factor = 1.0;
         self.dots.clear();
         self.analysis = Analysis::new(self.sample_rate());
     }
@@ -527,12 +537,14 @@ impl ScopeApp {
                 })
                 .response
             });
-            row(ui, "", "Meters on the right. They need a stereo signal to tell left from right.", |ui| {
+            row(ui, "", "Stereo and levels sit on the right and need a stereo signal to tell left from right. Tempo sits at the top.", |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.show_stereo, "Stereo")
                         .on_hover_text("Stereo picture and phase correlation: how wide the sound is and whether it survives in mono.");
                     ui.checkbox(&mut self.show_levels, "Levels")
                         .on_hover_text("Peak and RMS level of left and right. Click the meter to clear the clip lights.");
+                    ui.checkbox(&mut self.show_tempo, "Tempo")
+                        .on_hover_text("Beats per minute of the music, and pads that light up with every hit in the lows, mids and highs.");
                 })
                 .response
             });
@@ -651,11 +663,19 @@ impl ScopeApp {
             if total < self.meter_pos {
                 self.meter_pos = 0; // the ring was cleared
             }
-            ring.latest_frames((total - self.meter_pos) as usize, &mut self.frames);
+            let missed = (total - self.meter_pos) as usize;
+            ring.latest_frames(missed, &mut self.frames);
+            if self.frames.len() < missed {
+                self.beat.skip();
+            }
             self.meter_pos = total;
             ring.latest_frames(STEREO_DOTS, &mut self.dots);
         }
         self.meter.process(&self.frames, self.sample_rate());
+        if self.beat.rate() != self.sample_rate() {
+            self.beat = Beat::new(self.sample_rate());
+        }
+        self.beat.process(&self.frames);
         if self.show_visual {
             if self.analysis.rate() != self.sample_rate() {
                 self.analysis = Analysis::new(self.sample_rate());
@@ -1048,6 +1068,112 @@ impl ScopeApp {
     }
 }
 
+impl ScopeApp {
+    /// The tempo as a digital display, and a pad each for lows, mids and highs.
+    fn draw_tempo(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, rect: Rect) {
+        let text = self.theme.fg(150);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, self.theme.fg(28)), egui::StrokeKind::Inside);
+        painter.text(rect.left_top() + egui::vec2(6.0, 4.0), Align2::LEFT_TOP, "Tempo · BPM", FontId::monospace(11.0), text);
+
+        // Digits on the left, the buttons next to them, the pads in what is left.
+        let area = Rect::from_min_max(rect.min + egui::vec2(10.0, 21.0), rect.max - egui::vec2(8.0, 8.0));
+        let height = area.height().min(area.width() * 0.16);
+        if height < 12.0 {
+            return;
+        }
+        // Bright while the beat is heard, pale when it is only remembered.
+        let lit = if self.beat.live() { self.theme.accent } else { self.theme.fg(110) };
+        let label = match self.beat.bpm() {
+            Some(bpm) => format!("{:5.1}", bpm * self.tempo_factor),
+            None => "---.-".to_string(),
+        };
+        let digits = Pos2::new(area.left(), area.center().y - height / 2.0);
+        let end = seven_segments(painter, digits, height, &label, lit, self.theme.fg(16));
+
+        let button = egui::vec2(30.0, ((height - 4.0) / 2.0).min(22.0));
+        let x = end + 12.0;
+        for (i, (label, factor, tip)) in [
+            ("×2", 2.0, "Show double the tempo, if it reads half of what you mean."),
+            ("÷2", 0.5, "Show half the tempo, if it reads double of what you mean."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = area.center().y + if i == 0 { -button.y - 2.0 } else { 2.0 };
+            let place = Rect::from_min_size(Pos2::new(x, y), button);
+            let widget = egui::Button::new(egui::RichText::new(label).size(11.0)).min_size(button);
+            if ui.put(place, widget).on_hover_text(tip).clicked() {
+                self.tempo_factor = (self.tempo_factor * factor).clamp(0.25, 4.0);
+            }
+        }
+
+        let pads = Rect::from_min_max(Pos2::new(x + button.x + 16.0, rect.top() + 8.0), area.max);
+        let gap = 8.0;
+        let width = (pads.width() - 2.0 * gap) / 3.0;
+        if width < 24.0 {
+            return;
+        }
+        let colors = [self.theme.red, self.theme.accent, self.theme.secondary];
+        for (i, ((glow, c), name)) in self.beat.glow().into_iter().zip(colors).zip(["LOW", "MID", "HIGH"]).enumerate() {
+            let pad = Rect::from_min_size(
+                Pos2::new(pads.left() + i as f32 * (width + gap), pads.top()),
+                egui::vec2(width, pads.height()),
+            );
+            let shade = |alpha: f32| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha as u8);
+            painter.rect_filled(pad, 6.0, shade(22.0 + 215.0 * glow));
+            painter.rect_stroke(pad, 6.0, Stroke::new(1.0, shade(120.0 + 135.0 * glow)), egui::StrokeKind::Inside);
+            let label = if glow > 0.5 { self.theme.background } else { self.theme.fg(190) };
+            painter.text(pad.center(), Align2::CENTER_CENTER, name, FontId::monospace(12.0), label);
+        }
+    }
+}
+
+/// Draws digits, `-` and `.` like the display of an old drum machine, with the unlit
+/// segments faintly visible. Returns the right edge.
+fn seven_segments(painter: &egui::Painter, at: Pos2, height: f32, text: &str, on: Color32, off: Color32) -> f32 {
+    let (w, t) = (height * 0.5, height * 0.11);
+    let mid = (height - t) / 2.0;
+    // Top, upper left, upper right, middle, lower left, lower right, bottom.
+    let segments = [
+        (t, 0.0, w - 2.0 * t, t),
+        (0.0, t, t, mid - t),
+        (w - t, t, t, mid - t),
+        (t, mid, w - 2.0 * t, t),
+        (0.0, mid + t, t, mid - t),
+        (w - t, mid + t, t, mid - t),
+        (t, height - t, w - 2.0 * t, t),
+    ];
+    let mut x = at.x;
+    for ch in text.chars() {
+        if ch == '.' {
+            let dot = Rect::from_min_size(Pos2::new(x - t * 0.5, at.y + height - t), egui::Vec2::splat(t));
+            painter.rect_filled(dot, 0.0, on);
+            x += t * 1.5;
+            continue;
+        }
+        let lit: u8 = match ch {
+            '0' => 0b1110111,
+            '1' => 0b0100100,
+            '2' => 0b1011101,
+            '3' => 0b1101101,
+            '4' => 0b0101110,
+            '5' => 0b1101011,
+            '6' => 0b1111011,
+            '7' => 0b0100101,
+            '8' => 0b1111111,
+            '9' => 0b1101111,
+            '-' => 0b0001000,
+            _ => 0,
+        };
+        for (i, (sx, sy, sw, sh)) in segments.into_iter().enumerate() {
+            let segment = Rect::from_min_size(Pos2::new(x + sx, at.y + sy), egui::vec2(sw, sh)).shrink(0.5);
+            painter.rect_filled(segment, 0.0, if lit >> i & 1 == 1 { on } else { off });
+        }
+        x += w + t * 1.4;
+    }
+    x
+}
+
 impl eframe::App for ScopeApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
@@ -1090,8 +1216,17 @@ impl eframe::App for ScopeApp {
         }
         let gap = 6.0;
         // Stereo picture and levels sit in a column on the right, or fill the window if nothing else is on.
-        let stacked = self.show_scope || self.show_spectrum || self.show_spectrogram;
+        let others = self.show_scope || self.show_spectrum || self.show_spectrogram || self.show_stereo || self.show_levels;
         let mut avail = avail;
+        if self.show_tempo {
+            let mut strip = avail;
+            if others {
+                strip.max.y = strip.top() + (avail.height() * 0.14).clamp(56.0, 120.0);
+                avail.min.y = strip.bottom() + gap;
+            }
+            self.draw_tempo(ui, &painter, strip);
+        }
+        let stacked = self.show_scope || self.show_spectrum || self.show_spectrogram;
         if self.show_stereo || self.show_levels {
             let width = if stacked { (avail.width() * 0.24).clamp(110.0, 260.0) } else { avail.width() };
             let side = Rect::from_min_max(Pos2::new(avail.right() - width, avail.top()), avail.max);
