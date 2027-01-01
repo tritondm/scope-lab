@@ -154,6 +154,10 @@ class `scope-lab` can keep the window floating and pinned; the rule syntax depen
 - Switching sources can make cpal print "Device disconnected" in the terminal. It is harmless.
 - Slow voltages (LFOs, envelopes) do not show up on an audio input, because it blocks DC.
 
+## Privacy
+
+Scope Lab works entirely on your computer and sends nothing anywhere, see [PRIVACY.md](PRIVACY.md).
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The kraXon logo (`share/logo-on-*.png`) is not covered by it: it may be used as part of
